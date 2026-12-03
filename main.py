@@ -1,4 +1,4 @@
-
+﻿
 import os
 import json
 from typing import Optional, Dict, Any
@@ -19,6 +19,9 @@ from engines.project_evaluator import evaluate_project
 from engines.risk_calculator import calculate_risk
 from engines.swot_analyzer import generate_swot
 from engines.feasibility_evaluator import evaluate_feasibility
+from engines.recommendation_engine import generate_recommendations
+from services.mitigation_service import generate_mitigation_plans
+from engines.roadmap_engine import generate_execution_roadmap
 
 from analysis import analyze
 
@@ -205,6 +208,25 @@ def generate_project_swot(
         risk_assessment=risk_result
     )
 
+
+def invalidate_milestone3_outputs(cur, pid):
+    """
+    Remove recommendations and roadmaps when source assessments change.
+    Mitigation plans are preserved unless their linked risks are deleted.
+    """
+
+    ensure_recommendations_table(cur)
+    ensure_roadmap_table(cur)
+
+    cur.execute(
+        "DELETE FROM project_recommendations WHERE project_id = %s",
+        (pid,)
+    )
+
+    cur.execute(
+        "DELETE FROM project_roadmaps WHERE project_id = %s",
+        (pid,)
+    )
 
 
 # ==================================================
@@ -411,7 +433,6 @@ def save_success_prediction(cur, pid, risk_result):
     )
 
 
-
 def save_feasibility_assessment(cur, pid, feasibility_result):
     """
     Save the complete TELOS feasibility assessment.
@@ -429,9 +450,6 @@ def save_feasibility_assessment(cur, pid, feasibility_result):
         raise ValueError(
             "Feasibility result must be a dictionary."
         )
-
-    # Extract values using the actual keys returned
-    # by feasibility_evaluator.py.
 
     score = (
         feasibility_result.get("overall_feasibility_score")
@@ -454,9 +472,6 @@ def save_feasibility_assessment(cur, pid, feasibility_result):
     if completeness is None:
         completeness = feasibility_result.get("completeness")
 
-    # Preserve the complete assessment, including all TELOS
-    # dimensions, ratings, scores and descriptions.
-
     cur.execute(
         """
         INSERT INTO feasibility_assessments (
@@ -476,7 +491,6 @@ def save_feasibility_assessment(cur, pid, feasibility_result):
             json.dumps(feasibility_result, default=str)
         )
     )
-
 
 
 # ==================================================
@@ -500,8 +514,6 @@ def save_milestone2_results(
     try:
         cur = conn.cursor()
 
-        # IMPORTANT:
-        # Delete previous risk records before inserting new ones.
         cur.execute(
             """
             DELETE FROM risk_assessments
@@ -510,7 +522,6 @@ def save_milestone2_results(
             (pid,)
         )
 
-        # Insert latest risk assessment.
         save_risk_assessment(
             cur,
             pid,
@@ -518,26 +529,26 @@ def save_milestone2_results(
             identified_risks
         )
 
-        # Save latest SWOT result.
         save_swot_analysis(
             cur,
             pid,
             swot_result
         )
 
-        # Save latest success-potential indicator.
         save_success_prediction(
             cur,
             pid,
             risk_result
         )
 
-        # Save the feasibility result in the same transaction.
         save_feasibility_assessment(
             cur,
             pid,
             feasibility_result
         )
+
+        # Invalidate outdated Milestone 3 outputs.
+        invalidate_milestone3_outputs(cur, pid)
 
         conn.commit()
 
@@ -785,7 +796,6 @@ def delete_project(pid: int):
             (pid,)
         )
 
-        # Milestone 2 records are removed by ON DELETE CASCADE.
         cur.execute(
             "DELETE FROM projects WHERE project_id = %s",
             (pid,)
@@ -940,7 +950,6 @@ def run_risk_assessment(
         try:
             cur = conn.cursor()
 
-            # Delete old risk records before saving new ones.
             cur.execute(
                 """
                 DELETE FROM risk_assessments
@@ -961,6 +970,9 @@ def run_risk_assessment(
                 pid,
                 result
             )
+
+            # Invalidate outdated Milestone 3 outputs.
+            invalidate_milestone3_outputs(cur, pid)
 
             conn.commit()
 
@@ -987,7 +999,6 @@ def run_risk_assessment(
         )
 
 
-
 @app.post("/projects/{pid}/swot-analysis")
 def run_swot_analysis(
     pid: int,
@@ -996,7 +1007,6 @@ def run_swot_analysis(
     project = fetch_project(pid)
 
     try:
-        # Calculate risk assessment using the supplied inputs.
         risk_result = None
 
         if request.risk_assessment:
@@ -1004,7 +1014,6 @@ def run_swot_analysis(
                 request.risk_assessment
             )
 
-        # Generate SWOT using the shared function.
         result = generate_project_swot(
             project=project,
             market_analysis=request.market_analysis,
@@ -1013,7 +1022,6 @@ def run_swot_analysis(
             use_gemini=request.use_gemini
         )
 
-        # Save SWOT result.
         conn = connect()
 
         try:
@@ -1024,6 +1032,9 @@ def run_swot_analysis(
                 pid,
                 result
             )
+
+            # Invalidate outdated Milestone 3 outputs.
+            invalidate_milestone3_outputs(cur, pid)
 
             conn.commit()
 
@@ -1065,11 +1076,22 @@ def run_feasibility_assessment(
 
         try:
             cur = conn.cursor()
-            save_feasibility_assessment(cur, pid, result)
+
+            save_feasibility_assessment(
+                cur,
+                pid,
+                result
+            )
+
+            # Invalidate outdated Milestone 3 outputs.
+            invalidate_milestone3_outputs(cur, pid)
+
             conn.commit()
+
         except Exception:
             conn.rollback()
             raise
+
         finally:
             conn.close()
 
@@ -1081,6 +1103,7 @@ def run_feasibility_assessment(
 
     except HTTPException:
         raise
+
     except Exception as e:
         raise HTTPException(
             status_code=500,
@@ -1092,7 +1115,6 @@ def run_feasibility_assessment(
 # MILESTONE 2: COMBINED PROJECT EVALUATION
 # ==================================================
 
-
 @app.post("/projects/{pid}/evaluate")
 def run_project_evaluation(
     pid: int,
@@ -1101,22 +1123,13 @@ def run_project_evaluation(
     project = fetch_project(pid)
 
     try:
-        # --------------------------------
-        # 1. RISK ASSESSMENT
-        # --------------------------------
-
         risk_request = RiskAssessmentRequest(
             ratings=request.ratings,
             identified_risks=request.identified_risks
         )
 
         risk_result = calculate_risk(risk_request)
-
         risk_result = to_dict(risk_result)
-
-        # --------------------------------
-        # 2. SWOT ANALYSIS
-        # --------------------------------
 
         swot_result = generate_project_swot(
             project=project,
@@ -1128,19 +1141,11 @@ def run_project_evaluation(
 
         swot_result = to_dict(swot_result)
 
-        # --------------------------------
-        # 3. FEASIBILITY ASSESSMENT
-        # --------------------------------
-
         feasibility_result = evaluate_feasibility(
             request.feasibility
         )
 
         feasibility_result = to_dict(feasibility_result)
-
-        # --------------------------------
-        # 4. SAVE RESULTS
-        # --------------------------------
 
         save_milestone2_results(
             pid=pid,
@@ -1149,10 +1154,6 @@ def run_project_evaluation(
             identified_risks=request.identified_risks,
             feasibility_result=feasibility_result
         )
-
-        # --------------------------------
-        # 5. RETURN COMPLETE EVALUATION
-        # --------------------------------
 
         return {
             "project_id": pid,
@@ -1194,7 +1195,6 @@ def get_evaluation_results(pid: int):
     try:
         cur = conn.cursor()
 
-        # Retrieve latest risk assessment records.
         cur.execute(
             """
             SELECT risk_category,
@@ -1211,7 +1211,6 @@ def get_evaluation_results(pid: int):
 
         risk_rows = cur.fetchall()
 
-        # Retrieve latest SWOT analysis.
         cur.execute(
             """
             SELECT strengths,
@@ -1229,7 +1228,6 @@ def get_evaluation_results(pid: int):
 
         swot_row = cur.fetchone()
 
-        # Retrieve latest success prediction.
         cur.execute(
             """
             SELECT success_probability,
@@ -1245,7 +1243,6 @@ def get_evaluation_results(pid: int):
 
         prediction_row = cur.fetchone()
 
-        # Retrieve the latest feasibility assessment.
         cur.execute(
             """
             SELECT feasibility_score,
@@ -1351,3 +1348,803 @@ def get_evaluation_results(pid: int):
         "success_prediction": success_prediction,
         "feasibility_assessment": feasibility_assessment
     }
+
+
+# ==================================================
+# MILESTONE 3: PROJECT RECOMMENDATIONS
+# ==================================================
+
+def ensure_recommendations_table(cur):
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS project_recommendations (
+            recommendation_id SERIAL PRIMARY KEY,
+            project_id INTEGER NOT NULL
+                REFERENCES projects(project_id) ON DELETE CASCADE,
+            recommendation_type VARCHAR(50),
+            title TEXT NOT NULL,
+            description TEXT,
+            priority VARCHAR(20),
+            source_category VARCHAR(50),
+            action_steps JSONB,
+            generated_by VARCHAR(30),
+            generated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
+
+
+@app.post("/projects/{pid}/recommendations")
+def create_project_recommendations(
+    pid: int,
+    use_gemini: bool = True
+):
+    project = fetch_project(pid)
+    conn = connect()
+
+    try:
+        cur = conn.cursor()
+        ensure_recommendations_table(cur)
+
+        cur.execute(
+            """
+            SELECT risk_category, risk_score, risk_description,
+                   priority_level, score_type
+            FROM risk_assessments
+            WHERE project_id = %s
+            ORDER BY risk_id DESC
+            """,
+            (pid,)
+        )
+        risk_rows = cur.fetchall()
+
+        category_mapping = {
+            "Financial Risk": "financial_risk",
+            "Market Risk": "market_risk",
+            "Technical Risk": "technical_risk",
+            "Operational Risk": "operational_risk",
+            "Competition and Regulatory Risk": "competition_regulatory_risk"
+        }
+
+        category_scores = {}
+        identified_risks = []
+
+        for category, score, description, priority, score_type in risk_rows:
+            if score_type == "category":
+                key = category_mapping.get(category)
+                if key and score is not None:
+                    category_scores[key] = float(score)
+
+            elif score_type == "individual":
+                identified_risks.append({
+                    "title": description,
+                    "description": description,
+                    "category": category,
+                    "risk_matrix_score": (
+                        float(score) if score is not None else None
+                    ),
+                    "risk_level": priority
+                })
+
+        cur.execute(
+            """
+            SELECT success_probability, overall_risk_score
+            FROM success_predictions
+            WHERE project_id = %s
+            ORDER BY prediction_date DESC, prediction_id DESC
+            LIMIT 1
+            """,
+            (pid,)
+        )
+        prediction_row = cur.fetchone()
+
+        overall_risk = (
+            float(prediction_row[1])
+            if prediction_row and prediction_row[1] is not None
+            else None
+        )
+
+        success_indicator = (
+            float(prediction_row[0])
+            if prediction_row and prediction_row[0] is not None
+            else None
+        )
+
+        risk_level = None
+        if overall_risk is not None:
+            if overall_risk < 35:
+                risk_level = "Low"
+            elif overall_risk < 65:
+                risk_level = "Medium"
+            else:
+                risk_level = "High"
+
+        risk_assessment = {
+            "category_scores": category_scores,
+            "overall_risk_score": overall_risk,
+            "risk_level": risk_level,
+            "success_potential_indicator": success_indicator,
+            "identified_risks": identified_risks,
+            "risk_contributors": []
+        }
+
+        cur.execute(
+            """
+            SELECT strengths, weaknesses, opportunities, threats
+            FROM swot_analysis
+            WHERE project_id = %s
+            ORDER BY generated_at DESC, swot_id DESC
+            LIMIT 1
+            """,
+            (pid,)
+        )
+        swot_row = cur.fetchone()
+
+        swot_analysis = None
+        if swot_row:
+            swot_analysis = {
+                "strengths": parse_json(swot_row[0]),
+                "weaknesses": parse_json(swot_row[1]),
+                "opportunities": parse_json(swot_row[2]),
+                "threats": parse_json(swot_row[3])
+            }
+
+        cur.execute(
+            """
+            SELECT assessment_details
+            FROM feasibility_assessments
+            WHERE project_id = %s
+            ORDER BY assessed_at DESC, feasibility_id DESC
+            LIMIT 1
+            """,
+            (pid,)
+        )
+        feasibility_row = cur.fetchone()
+
+        feasibility_assessment = (
+            parse_json(feasibility_row[0])
+            if feasibility_row
+            else None
+        )
+
+        if (
+            not risk_rows
+            and not swot_analysis
+            and not feasibility_assessment
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail="Complete at least one risk, SWOT, or feasibility assessment before generating recommendations."
+            )
+
+        project_context = {
+            "project_id": pid,
+            "project_name": project.get("project_name"),
+            "project_type": project.get("project_type"),
+            "budget": project.get("budget"),
+            "target_market": project.get("target_market"),
+            "description": project.get("description")
+        }
+
+        result = generate_recommendations(
+            project_context=project_context,
+            risk_assessment=risk_assessment,
+            swot_analysis=swot_analysis or {},
+            feasibility_assessment=feasibility_assessment or {},
+            use_gemini=use_gemini
+        )
+
+        recommendations = result.get("recommendations", [])
+        generated_by = result.get("generated_by", "Rule-based")
+
+        cur.execute(
+            "DELETE FROM project_recommendations WHERE project_id = %s",
+            (pid,)
+        )
+
+        for item in recommendations:
+            cur.execute(
+                """
+                INSERT INTO project_recommendations (
+                    project_id,
+                    recommendation_type,
+                    title,
+                    description,
+                    priority,
+                    source_category,
+                    action_steps,
+                    generated_by
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, %s)
+                """,
+                (
+                    pid,
+                    item.get("recommendation_type"),
+                    item.get("title", "Project recommendation"),
+                    item.get("description", ""),
+                    item.get("priority", "Medium"),
+                    item.get("source_category"),
+                    json.dumps(item.get("action_steps", []), default=str),
+                    generated_by
+                )
+            )
+
+        conn.commit()
+
+        high_count = sum(
+            1 for item in recommendations
+            if str(item.get("priority", "")).lower() == "high"
+        )
+        medium_count = sum(
+            1 for item in recommendations
+            if str(item.get("priority", "")).lower() == "medium"
+        )
+        low_count = sum(
+            1 for item in recommendations
+            if str(item.get("priority", "")).lower() == "low"
+        )
+
+        return {
+            "project_id": pid,
+            "project_name": project.get("project_name"),
+            "total_recommendations": len(recommendations),
+            "high_priority": high_count,
+            "medium_priority": medium_count,
+            "low_priority": low_count,
+            "generated_by": generated_by,
+            "recommendations": recommendations
+        }
+
+    except HTTPException:
+        conn.rollback()
+        raise
+    except Exception as exc:
+        conn.rollback()
+        raise HTTPException(
+            status_code=500,
+            detail=f"Recommendation generation failed: {str(exc)}"
+        )
+    finally:
+        conn.close()
+
+
+@app.get("/projects/{pid}/recommendations")
+def get_project_recommendations(pid: int):
+    project = fetch_project(pid)
+    conn = connect()
+
+    try:
+        cur = conn.cursor()
+        ensure_recommendations_table(cur)
+
+        cur.execute(
+            """
+            SELECT recommendation_id,
+                   recommendation_type,
+                   title,
+                   description,
+                   priority,
+                   source_category,
+                   action_steps,
+                   generated_by,
+                   generated_at
+            FROM project_recommendations
+            WHERE project_id = %s
+            ORDER BY
+                CASE LOWER(priority)
+                    WHEN 'high' THEN 1
+                    WHEN 'medium' THEN 2
+                    ELSE 3
+                END,
+                recommendation_id
+            """,
+            (pid,)
+        )
+
+        rows = cur.fetchall()
+
+        recommendations = [
+            {
+                "recommendation_id": row[0],
+                "recommendation_type": row[1],
+                "title": row[2],
+                "description": row[3],
+                "priority": row[4],
+                "source_category": row[5],
+                "action_steps": row[6],
+                "generated_by": row[7],
+                "generated_at": row[8]
+            }
+            for row in rows
+        ]
+
+        return {
+            "project_id": pid,
+            "project_name": project.get("project_name"),
+            "total_recommendations": len(recommendations),
+            "recommendations": recommendations
+        }
+
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Could not retrieve recommendations: {str(exc)}"
+        )
+    finally:
+        conn.close()
+
+
+# ==================================================
+# RISK MITIGATION ENGINE - MILESTONE 3
+# ==================================================
+
+def ensure_mitigation_table(cur):
+    """Create the project risk mitigation table if needed."""
+
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS mitigation_plans (
+            mitigation_id SERIAL PRIMARY KEY,
+            project_id INTEGER NOT NULL
+                REFERENCES projects(project_id) ON DELETE CASCADE,
+            risk_id INTEGER NOT NULL
+                REFERENCES risk_assessments(risk_id) ON DELETE CASCADE,
+            mitigation_strategy TEXT NOT NULL,
+            action_steps JSONB NOT NULL DEFAULT '[]'::jsonb,
+            expected_impact VARCHAR(20),
+            suggested_timeline VARCHAR(30),
+            generated_by VARCHAR(30),
+            generated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(project_id, risk_id)
+        )
+        """
+    )
+
+
+@app.post("/projects/{pid}/mitigations")
+def create_project_mitigations(
+    pid: int,
+    use_gemini: bool = True
+):
+    """Generate and save mitigation plans for identified project risks."""
+
+    project = fetch_project(pid)
+    conn = connect()
+
+    try:
+        cur = conn.cursor()
+        ensure_mitigation_table(cur)
+
+        cur.execute(
+            """
+            SELECT risk_id,
+                   risk_category,
+                   risk_score,
+                   risk_description,
+                   priority_level
+            FROM risk_assessments
+            WHERE project_id = %s
+              AND score_type = 'individual'
+            ORDER BY
+                CASE LOWER(priority_level)
+                    WHEN 'critical' THEN 1
+                    WHEN 'high' THEN 2
+                    WHEN 'medium' THEN 3
+                    ELSE 4
+                END,
+                risk_id
+            """,
+            (pid,)
+        )
+
+        risk_rows = cur.fetchall()
+
+        if not risk_rows:
+            raise HTTPException(
+                status_code=400,
+                detail="No individually identified risks found. Complete a risk assessment with identified risks first."
+            )
+
+        risks = []
+
+        for risk_id, category, score, description, priority in risk_rows:
+            risks.append({
+                "risk_id": risk_id,
+                "title": description,
+                "description": description,
+                "category": category,
+                "risk_score": (
+                    float(score) if score is not None else None
+                ),
+                "priority": priority
+            })
+
+        project_context = {
+            "project_id": pid,
+            "project_name": project.get("project_name"),
+            "project_type": project.get("project_type"),
+            "budget": project.get("budget"),
+            "target_market": project.get("target_market"),
+            "description": project.get("description")
+        }
+
+        result = generate_mitigation_plans(
+            project_context=project_context,
+            risks=risks,
+            use_gemini=use_gemini
+        )
+
+        plans = result.get("mitigation_plans", [])
+
+        cur.execute(
+            "DELETE FROM mitigation_plans WHERE project_id = %s",
+            (pid,)
+        )
+
+        for item in plans:
+            cur.execute(
+                """
+                INSERT INTO mitigation_plans (
+                    project_id,
+                    risk_id,
+                    mitigation_strategy,
+                    action_steps,
+                    expected_impact,
+                    suggested_timeline,
+                    generated_by
+                )
+                VALUES (%s, %s, %s, %s::jsonb, %s, %s, %s)
+                """,
+                (
+                    pid,
+                    item.get("risk_id"),
+                    item.get("mitigation_strategy"),
+                    json.dumps(item.get("action_steps", [])),
+                    item.get("expected_impact"),
+                    item.get("suggested_timeline"),
+                    item.get("generated_by", "Rule-based")
+                )
+            )
+
+        conn.commit()
+
+        return {
+            "project_id": pid,
+            "project_name": project.get("project_name"),
+            "total_risks": result["total_risks"],
+            "total_mitigation_plans": result["total_mitigation_plans"],
+            "gemini_generated": result["gemini_generated"],
+            "fallback_generated": result["fallback_generated"],
+            "generated_by": result["generated_by"],
+            "mitigation_plans": plans
+        }
+
+    except HTTPException:
+        conn.rollback()
+        raise
+    except Exception as exc:
+        conn.rollback()
+        raise HTTPException(
+            status_code=500,
+            detail=f"Mitigation plan generation failed: {str(exc)}"
+        )
+    finally:
+        conn.close()
+
+
+@app.get("/projects/{pid}/mitigations")
+def get_project_mitigations(pid: int):
+    """Retrieve saved mitigation plans for a project."""
+
+    project = fetch_project(pid)
+    conn = connect()
+
+    try:
+        cur = conn.cursor()
+        ensure_mitigation_table(cur)
+
+        cur.execute(
+            """
+            SELECT mitigation_id,
+                   risk_id,
+                   mitigation_strategy,
+                   action_steps,
+                   expected_impact,
+                   suggested_timeline,
+                   generated_by,
+                   generated_at
+            FROM mitigation_plans
+            WHERE project_id = %s
+            ORDER BY
+                CASE LOWER(expected_impact)
+                    WHEN 'high' THEN 1
+                    WHEN 'medium' THEN 2
+                    ELSE 3
+                END,
+                mitigation_id
+            """,
+            (pid,)
+        )
+
+        rows = cur.fetchall()
+
+        plans = [
+            {
+                "mitigation_id": row[0],
+                "risk_id": row[1],
+                "mitigation_strategy": row[2],
+                "action_steps": row[3],
+                "expected_impact": row[4],
+                "suggested_timeline": row[5],
+                "generated_by": row[6],
+                "generated_at": row[7]
+            }
+            for row in rows
+        ]
+
+        return {
+            "project_id": pid,
+            "project_name": project.get("project_name"),
+            "total_mitigation_plans": len(plans),
+            "mitigation_plans": plans
+        }
+
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Could not retrieve mitigation plans: {str(exc)}"
+        )
+    finally:
+        conn.close()
+
+
+# ==================================================
+# MILESTONE 3: PROJECT EXECUTION ROADMAP
+# ==================================================
+
+def ensure_roadmap_table(cur):
+    """Create the project execution roadmap table if needed."""
+
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS project_roadmaps (
+            roadmap_id SERIAL PRIMARY KEY,
+            project_id INTEGER NOT NULL UNIQUE
+                REFERENCES projects(project_id) ON DELETE CASCADE,
+            roadmap_data JSONB NOT NULL,
+            generated_by VARCHAR(30),
+            generated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
+
+
+@app.post("/projects/{pid}/roadmap")
+def create_project_roadmap(pid: int):
+    """Generate and save an execution roadmap from existing assessments."""
+
+    project = fetch_project(pid)
+    conn = connect()
+
+    try:
+        cur = conn.cursor()
+
+        ensure_recommendations_table(cur)
+        ensure_mitigation_table(cur)
+        ensure_roadmap_table(cur)
+
+        cur.execute(
+            """
+            SELECT recommendation_id,
+                   recommendation_type,
+                   title,
+                   description,
+                   priority,
+                   source_category,
+                   action_steps
+            FROM project_recommendations
+            WHERE project_id = %s
+            ORDER BY
+                CASE LOWER(priority)
+                    WHEN 'critical' THEN 1
+                    WHEN 'high' THEN 2
+                    WHEN 'medium' THEN 3
+                    ELSE 4
+                END,
+                recommendation_id
+            """,
+            (pid,)
+        )
+
+        recommendation_rows = cur.fetchall()
+
+        recommendations = []
+
+        for row in recommendation_rows:
+            recommendations.append({
+                "recommendation_id": row[0],
+                "recommendation_type": row[1],
+                "title": row[2],
+                "description": row[3],
+                "priority": row[4],
+                "source_category": row[5],
+                "action_steps": parse_json(row[6]) or []
+            })
+
+        cur.execute(
+            """
+            SELECT mp.mitigation_id,
+                   mp.risk_id,
+                   mp.mitigation_strategy,
+                   mp.action_steps,
+                   ra.priority_level
+            FROM mitigation_plans mp
+            LEFT JOIN risk_assessments ra
+                ON mp.risk_id = ra.risk_id
+            WHERE mp.project_id = %s
+            ORDER BY
+                CASE LOWER(ra.priority_level)
+                    WHEN 'critical' THEN 1
+                    WHEN 'high' THEN 2
+                    WHEN 'medium' THEN 3
+                    ELSE 4
+                END,
+                mp.mitigation_id
+            """,
+            (pid,)
+        )
+
+        mitigation_rows = cur.fetchall()
+
+        mitigation_plans = []
+
+        for row in mitigation_rows:
+            mitigation_plans.append({
+                "mitigation_id": row[0],
+                "risk_id": row[1],
+                "mitigation_strategy": row[2],
+                "action_steps": parse_json(row[3]) or [],
+                "risk_priority": row[4]
+            })
+
+        if not recommendations and not mitigation_plans:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "No saved recommendations or mitigation plans found. "
+                    "Generate project recommendations or risk mitigation "
+                    "plans before creating the execution roadmap."
+                )
+            )
+
+        project_context = {
+            "project_id": pid,
+            "project_name": project.get("project_name"),
+            "project_type": project.get("project_type"),
+            "budget": project.get("budget"),
+            "target_market": project.get("target_market"),
+            "description": project.get("description")
+        }
+
+        roadmap = generate_execution_roadmap(
+            project_context=project_context,
+            recommendations=recommendations,
+            mitigation_plans=mitigation_plans
+        )
+
+        if roadmap["total_tasks"] == 0:
+            raise HTTPException(
+                status_code=400,
+                detail="No actionable tasks could be generated for this project."
+            )
+
+        cur.execute(
+            """
+            INSERT INTO project_roadmaps (
+                project_id,
+                roadmap_data,
+                generated_by,
+                generated_at,
+                updated_at
+            )
+            VALUES (%s, %s::jsonb, %s, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+            ON CONFLICT (project_id)
+            DO UPDATE SET
+                roadmap_data = EXCLUDED.roadmap_data,
+                generated_by = EXCLUDED.generated_by,
+                generated_at = CURRENT_TIMESTAMP,
+                updated_at = CURRENT_TIMESTAMP
+            RETURNING roadmap_id, generated_at
+            """,
+            (
+                pid,
+                json.dumps(roadmap, default=str),
+                roadmap["generated_by"]
+            )
+        )
+
+        saved_row = cur.fetchone()
+        conn.commit()
+
+        return {
+            "roadmap_id": saved_row[0],
+            "project_id": pid,
+            "project_name": project.get("project_name"),
+            "total_phases": roadmap["total_phases"],
+            "total_tasks": roadmap["total_tasks"],
+            "priority_summary": roadmap["priority_summary"],
+            "generated_by": roadmap["generated_by"],
+            "generated_at": saved_row[1],
+            "phases": roadmap["phases"]
+        }
+
+    except HTTPException:
+        conn.rollback()
+        raise
+    except Exception as exc:
+        conn.rollback()
+        raise HTTPException(
+            status_code=500,
+            detail=f"Execution roadmap generation failed: {str(exc)}"
+        )
+    finally:
+        conn.close()
+
+
+@app.get("/projects/{pid}/roadmap")
+def get_project_roadmap(pid: int):
+    """Retrieve the saved execution roadmap for a project."""
+
+    project = fetch_project(pid)
+    conn = connect()
+
+    try:
+        cur = conn.cursor()
+        ensure_roadmap_table(cur)
+
+        cur.execute(
+            """
+            SELECT roadmap_id,
+                   roadmap_data,
+                   generated_by,
+                   generated_at,
+                   updated_at
+            FROM project_roadmaps
+            WHERE project_id = %s
+            """,
+            (pid,)
+        )
+
+        row = cur.fetchone()
+
+        if not row:
+            raise HTTPException(
+                status_code=404,
+                detail="No execution roadmap found for this project."
+            )
+
+        roadmap = parse_json(row[1]) or {}
+
+        return {
+            "roadmap_id": row[0],
+            "project_id": pid,
+            "project_name": project.get("project_name"),
+            "total_phases": roadmap.get("total_phases", 0),
+            "total_tasks": roadmap.get("total_tasks", 0),
+            "priority_summary": roadmap.get("priority_summary", {}),
+            "generated_by": row[2],
+            "generated_at": row[3],
+            "updated_at": row[4],
+            "phases": roadmap.get("phases", [])
+        }
+
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Could not retrieve execution roadmap: {str(exc)}"
+        )
+    finally:
+        conn.close()
