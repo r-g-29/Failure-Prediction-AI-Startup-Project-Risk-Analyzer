@@ -22,6 +22,7 @@ from engines.feasibility_evaluator import evaluate_feasibility
 from engines.recommendation_engine import generate_recommendations
 from services.mitigation_service import generate_mitigation_plans
 from engines.roadmap_engine import generate_execution_roadmap
+from engines.workflow_agent import run_agent
 
 from analysis import analyze
 
@@ -2148,3 +2149,308 @@ def get_project_roadmap(pid: int):
         )
     finally:
         conn.close()
+
+
+# ==================================================
+# MILESTONE 3: LANGGRAPH AGENT WORKFLOW
+# ==================================================
+
+def load_agent_inputs(pid, project):
+    """Collect the project, its saved assessments and competitors for the agent."""
+
+    category_mapping = {
+        "Financial Risk": "financial_risk",
+        "Market Risk": "market_risk",
+        "Technical Risk": "technical_risk",
+        "Operational Risk": "operational_risk",
+        "Competition and Regulatory Risk": "competition_regulatory_risk"
+    }
+
+    conn = connect()
+
+    try:
+        cur = conn.cursor()
+
+        cur.execute(
+            """
+            SELECT risk_id, risk_category, risk_score,
+                   risk_description, priority_level, score_type
+            FROM risk_assessments
+            WHERE project_id = %s
+            ORDER BY risk_id
+            """,
+            (pid,)
+        )
+        risk_rows = cur.fetchall()
+
+        cur.execute(
+            """
+            SELECT success_probability, overall_risk_score
+            FROM success_predictions
+            WHERE project_id = %s
+            ORDER BY prediction_date DESC, prediction_id DESC
+            LIMIT 1
+            """,
+            (pid,)
+        )
+        prediction_row = cur.fetchone()
+
+        cur.execute(
+            """
+            SELECT strengths, weaknesses, opportunities, threats
+            FROM swot_analysis
+            WHERE project_id = %s
+            ORDER BY generated_at DESC, swot_id DESC
+            LIMIT 1
+            """,
+            (pid,)
+        )
+        swot_row = cur.fetchone()
+
+        cur.execute(
+            """
+            SELECT assessment_details
+            FROM feasibility_assessments
+            WHERE project_id = %s
+            ORDER BY assessed_at DESC, feasibility_id DESC
+            LIMIT 1
+            """,
+            (pid,)
+        )
+        feasibility_row = cur.fetchone()
+
+        cur.execute(
+            """
+            SELECT competitor_name, market_position, market_share,
+                   revenue, growth, competitive_risk
+            FROM competitor_analysis
+            WHERE project_id = %s
+            """,
+            (pid,)
+        )
+        competitor_rows = cur.fetchall()
+
+    finally:
+        conn.close()
+
+    category_scores = {}
+    identified_risks = []
+    individual_risks = []
+
+    for risk_id, category, score, description, priority, score_type in risk_rows:
+
+        score = float(score) if score is not None else None
+
+        if score_type == "category":
+            key = category_mapping.get(category)
+            if key and score is not None:
+                category_scores[key] = score
+
+        elif score_type == "individual":
+            identified_risks.append({
+                "title": description,
+                "description": description,
+                "category": category,
+                "risk_matrix_score": score,
+                "risk_level": priority
+            })
+            individual_risks.append({
+                "risk_id": risk_id,
+                "title": description,
+                "description": description,
+                "category": category,
+                "risk_score": score,
+                "priority": priority
+            })
+
+    overall_risk = (
+        float(prediction_row[1])
+        if prediction_row and prediction_row[1] is not None
+        else None
+    )
+
+    success_indicator = (
+        float(prediction_row[0])
+        if prediction_row and prediction_row[0] is not None
+        else None
+    )
+
+    risk_level = None
+    if overall_risk is not None:
+        if overall_risk < 35:
+            risk_level = "Low"
+        elif overall_risk < 65:
+            risk_level = "Medium"
+        else:
+            risk_level = "High"
+
+    swot_analysis = {}
+    if swot_row:
+        swot_analysis = {
+            "strengths": parse_json(swot_row[0]),
+            "weaknesses": parse_json(swot_row[1]),
+            "opportunities": parse_json(swot_row[2]),
+            "threats": parse_json(swot_row[3])
+        }
+
+    return {
+        "project_context": {
+            "project_id": pid,
+            "project_name": project.get("project_name"),
+            "project_type": project.get("project_type"),
+            "budget": project.get("budget"),
+            "target_market": project.get("target_market"),
+            "description": project.get("description")
+        },
+        "risk_assessment": {
+            "category_scores": category_scores,
+            "overall_risk_score": overall_risk,
+            "risk_level": risk_level,
+            "success_potential_indicator": success_indicator,
+            "identified_risks": identified_risks,
+            "risk_contributors": []
+        },
+        "individual_risks": individual_risks,
+        "swot_analysis": swot_analysis,
+        "feasibility_assessment": (
+            parse_json(feasibility_row[0]) if feasibility_row else {}
+        ) or {},
+        "competitors": [
+            {
+                "name": row[0],
+                "type": row[1],
+                "market_share": row[2],
+                "revenue": row[3],
+                "growth": row[4],
+                "risk": row[5]
+            }
+            for row in competitor_rows
+        ]
+    }
+
+
+def save_agent_outputs(pid, report):
+    """Replace the saved recommendations, mitigation plans and roadmap."""
+
+    conn = connect()
+
+    try:
+        cur = conn.cursor()
+
+        ensure_recommendations_table(cur)
+        ensure_mitigation_table(cur)
+        ensure_roadmap_table(cur)
+
+        cur.execute(
+            "DELETE FROM project_recommendations WHERE project_id = %s",
+            (pid,)
+        )
+
+        for item in report["recommendations"]:
+            cur.execute(
+                """
+                INSERT INTO project_recommendations (
+                    project_id, recommendation_type, title, description,
+                    priority, source_category, action_steps, generated_by
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, %s)
+                """,
+                (
+                    pid,
+                    item.get("recommendation_type"),
+                    item.get("title", "Project recommendation"),
+                    item.get("description", ""),
+                    item.get("priority", "Medium"),
+                    item.get("source_category"),
+                    json.dumps(item.get("action_steps", []), default=str),
+                    report["recommendation_source"]
+                )
+            )
+
+        cur.execute(
+            "DELETE FROM mitigation_plans WHERE project_id = %s",
+            (pid,)
+        )
+
+        for plan in report["mitigation_plans"]:
+            cur.execute(
+                """
+                INSERT INTO mitigation_plans (
+                    project_id, risk_id, mitigation_strategy, action_steps,
+                    expected_impact, suggested_timeline, generated_by
+                )
+                VALUES (%s, %s, %s, %s::jsonb, %s, %s, %s)
+                """,
+                (
+                    pid,
+                    plan.get("risk_id"),
+                    plan.get("mitigation_strategy"),
+                    json.dumps(plan.get("action_steps", [])),
+                    plan.get("expected_impact"),
+                    plan.get("suggested_timeline"),
+                    plan.get("generated_by", "Rule-based")
+                )
+            )
+
+        roadmap = report["roadmap"]
+
+        if roadmap["total_tasks"] > 0:
+            cur.execute(
+                """
+                INSERT INTO project_roadmaps (
+                    project_id, roadmap_data, generated_by,
+                    generated_at, updated_at
+                )
+                VALUES (%s, %s::jsonb, %s, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                ON CONFLICT (project_id)
+                DO UPDATE SET
+                    roadmap_data = EXCLUDED.roadmap_data,
+                    generated_by = EXCLUDED.generated_by,
+                    generated_at = CURRENT_TIMESTAMP,
+                    updated_at = CURRENT_TIMESTAMP
+                """,
+                (
+                    pid,
+                    json.dumps(roadmap, default=str),
+                    roadmap["generated_by"]
+                )
+            )
+
+        conn.commit()
+
+    except Exception:
+        conn.rollback()
+        raise
+
+    finally:
+        conn.close()
+
+
+@app.post("/projects/{pid}/agent-analysis")
+def run_agent_analysis(pid: int, use_gemini: bool = True):
+    """
+    Run the LangGraph agent: ingestion, risk analysis, strategic reasoning,
+    validation and report generation. Saves the recommendations,
+    mitigation plans and roadmap it produces.
+    """
+
+    project = fetch_project(pid)
+
+    try:
+        inputs = load_agent_inputs(pid, project)
+        report = run_agent(inputs, use_gemini=use_gemini)
+        save_agent_outputs(pid, report)
+
+        return report
+
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    except HTTPException:
+        raise
+
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Agent workflow failed: {str(exc)}"
+        )
