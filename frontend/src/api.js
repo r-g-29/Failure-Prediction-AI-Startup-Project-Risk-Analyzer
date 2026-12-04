@@ -60,3 +60,21 @@ export const evaluateProject = (id, payload) => post(`/projects/${id}/evaluate`,
 
 // saved results; a 404 error (err.status === 404) means "not evaluated yet"
 export const getEvaluationResults = (id) => request(`/projects/${id}/evaluation-results`);
+
+// ------------------------------------------ Milestone 3: recommendations
+export const generateRecommendations = (id, useGemini = true) =>
+  post(`/projects/${id}/recommendations?use_gemini=${Boolean(useGemini)}`);
+export const getRecommendations = (id) => request(`/projects/${id}/recommendations`);
+
+// ------------------------------------------ Milestone 3: risk mitigations
+export const generateMitigations = (id, useGemini = true) =>
+  post(`/projects/${id}/mitigations?use_gemini=${Boolean(useGemini)}`);
+export const getMitigations = (id) => request(`/projects/${id}/mitigations`);
+
+// ------------------------------------------ Milestone 3: execution roadmap
+export const generateRoadmap = (id) => post(`/projects/${id}/roadmap`);
+export const getRoadmap = (id) => request(`/projects/${id}/roadmap`);
+
+// ------------------------------------------ Milestone 3: LangGraph AI agent
+export const runAgentAnalysis = (id, useGemini = true) =>
+  post(`/projects/${id}/agent-analysis?use_gemini=${Boolean(useGemini)}`);
