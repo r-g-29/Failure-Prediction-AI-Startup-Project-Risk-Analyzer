@@ -1,0 +1,72 @@
+{
+    "dataset_size": 10000,
+    "training_records": 8000,
+    "testing_records": 2000,
+    "accuracy": 0.938,
+    "classification_report": {
+        "Low": {
+            "precision": 0.6956521739130435,
+            "recall": 0.8571428571428571,
+            "f1-score": 0.768,
+            "support": 56.0
+        },
+        "Medium": {
+            "precision": 0.9728049728049728,
+            "recall": 0.9336316181953765,
+            "f1-score": 0.9528158295281582,
+            "support": 1341.0
+        },
+        "High": {
+            "precision": 0.8944099378881988,
+            "recall": 0.9552238805970149,
+            "f1-score": 0.9238171611868484,
+            "support": 603.0
+        },
+        "accuracy": 0.938,
+        "macro avg": {
+            "precision": 0.8542890282020718,
+            "recall": 0.9153327853117496,
+            "f1-score": 0.8815443302383356,
+            "support": 2000.0
+        },
+        "weighted avg": {
+            "precision": 0.9414085914085916,
+            "recall": 0.938,
+            "f1-score": 0.9388978877964649,
+            "support": 2000.0
+        }
+    },
+    "confusion_matrix": [
+        [
+            48,
+            8,
+            0
+        ],
+        [
+            21,
+            1252,
+            68
+        ],
+        [
+            0,
+            27,
+            576
+        ]
+    ],
+    "class_order": [
+        "Low",
+        "Medium",
+        "High"
+    ],
+    "feature_importance": {
+        "budget_adequacy": 0.2069,
+        "market_validation": 0.3123,
+        "technical_readiness": 0.2044,
+        "team_experience": 0.0796,
+        "resource_availability": 0.0676,
+        "competition_intensity": 0.0626,
+        "regulatory_complexity": 0.0666
+    },
+    "model_type": "Random Forest",
+    "label_source": "synthetic_rule_based"
+}

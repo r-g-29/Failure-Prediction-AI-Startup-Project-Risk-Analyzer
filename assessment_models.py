@@ -175,3 +175,14 @@ class ProjectEvaluationRequest(BaseModel):
         default=True,
         description="Whether to attempt Gemini enhancement of SWOT analysis."
     )
+
+class WhatIfRequest(BaseModel):
+    """Assessment ratings to modify during what-if simulation."""
+
+    budget_adequacy: Optional[int] = Field(default=None, ge=1, le=5)
+    market_validation: Optional[int] = Field(default=None, ge=1, le=5)
+    technical_readiness: Optional[int] = Field(default=None, ge=1, le=5)
+    team_experience: Optional[int] = Field(default=None, ge=1, le=5)
+    resource_availability: Optional[int] = Field(default=None, ge=1, le=5)
+    competition_intensity: Optional[int] = Field(default=None, ge=1, le=5)
+    regulatory_complexity: Optional[int] = Field(default=None, ge=1, le=5)

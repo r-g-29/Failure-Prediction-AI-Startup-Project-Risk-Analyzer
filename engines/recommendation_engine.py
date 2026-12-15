@@ -5,10 +5,6 @@ from services.gemini_service import generate_json
 from engines.recommendation_validator import validate_gemini_recommendations
 
 
-# --------------------------------------------------
-# RECOMMENDATION HELPERS
-# --------------------------------------------------
-
 def get_items(value):
     """Normalize SWOT values into a list of strings."""
 
@@ -62,9 +58,9 @@ def add_recommendation(
     })
 
 
-# --------------------------------------------------
+
 # RISK-BASED RECOMMENDATIONS
-# --------------------------------------------------
+
 
 def generate_risk_recommendations(risk_assessment):
     recommendations = []
@@ -192,9 +188,8 @@ def generate_risk_recommendations(risk_assessment):
     return recommendations
 
 
-# --------------------------------------------------
 # SWOT-BASED RECOMMENDATIONS
-# --------------------------------------------------
+
 
 def generate_swot_recommendations(swot_analysis):
     recommendations = []
@@ -270,9 +265,8 @@ def generate_swot_recommendations(swot_analysis):
     return recommendations
 
 
-# --------------------------------------------------
 # FEASIBILITY-BASED RECOMMENDATIONS
-# --------------------------------------------------
+
 
 def generate_feasibility_recommendations(feasibility_assessment):
     recommendations = []
@@ -339,9 +333,8 @@ def generate_feasibility_recommendations(feasibility_assessment):
     return recommendations
 
 
-# --------------------------------------------------
+
 # GEMINI REFINEMENT
-# --------------------------------------------------
 
 def refine_recommendations_with_gemini(
     project_context,
