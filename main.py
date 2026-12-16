@@ -32,6 +32,9 @@ from database.milestone4_schema import (
     initialize_milestone4_schema,
     save_assessment_inputs,
     get_assessment_inputs,
+    save_early_warning_assessment,
+    get_latest_early_warning_assessment,
+    get_early_warning_history,
 )
 
 from analysis import analyze
@@ -2627,6 +2630,133 @@ def get_failure_prediction_history(pid: int):
 # MILESTONE 4: EARLY WARNING SYSTEM
 # =========================================================
 
+def generate_project_early_warning_report(cur, pid):
+    """
+    Generate Early Warning report using saved assessment inputs,
+    identified risks, and the Random Forest prediction.
+    """
+
+    assessment_inputs = get_assessment_inputs(cur, pid)
+
+    if assessment_inputs is None:
+        raise HTTPException(
+            status_code=404,
+            detail="No saved assessment inputs found for this project.",
+        )
+
+    # Retrieve individually identified risks.
+    cur.execute(
+        """
+        SELECT risk_id,
+               risk_category,
+               risk_score,
+               risk_description,
+               priority_level,
+               score_type
+        FROM risk_assessments
+        WHERE project_id = %s
+          AND score_type = 'individual'
+        ORDER BY risk_id
+        """,
+        (pid,),
+    )
+
+    rows = cur.fetchall()
+
+    identified_risks = [
+        {
+            "risk_id": row[0],
+            "risk_category": row[1],
+            "risk_score": (
+                float(row[2]) if row[2] is not None else None
+            ),
+            "risk_description": row[3],
+            "priority_level": row[4],
+            "score_type": row[5],
+        }
+        for row in rows
+    ]
+
+    # Generate warnings using the existing engine.
+    warning_report = generate_early_warnings(
+        assessment_inputs=assessment_inputs,
+        identified_risks=identified_risks,
+    )
+
+    return {
+        "assessment_inputs": assessment_inputs,
+        "identified_risks_analyzed": len(identified_risks),
+        "early_warning_report": warning_report,
+    }
+
+
+# ---------------------------------------------------------
+# GENERATE AND SAVE EARLY WARNINGS
+# ---------------------------------------------------------
+
+@app.post("/projects/{pid}/early-warnings")
+def create_project_early_warnings(pid: int):
+    project = fetch_project(pid)
+    conn = connect()
+
+    try:
+        cur = conn.cursor()
+
+        # Generate the report.
+        result = generate_project_early_warning_report(cur, pid)
+
+        warning_report = result["early_warning_report"]
+
+        # Save the complete report in PostgreSQL.
+        saved_row = save_early_warning_assessment(
+            cur,
+            pid,
+            warning_report,
+        )
+
+        conn.commit()
+
+        return {
+            "message": "Early Warning assessment generated and saved successfully.",
+            "warning_id": saved_row[0],
+            "project_id": pid,
+            "project_name": project["project_name"],
+            "assessment_inputs": result["assessment_inputs"],
+            "identified_risks_analyzed": result[
+                "identified_risks_analyzed"
+            ],
+            "early_warning_report": warning_report,
+            "generated_at": saved_row[1],
+        }
+
+    except HTTPException:
+        conn.rollback()
+        raise
+
+    except ValueError as exc:
+        conn.rollback()
+        raise HTTPException(
+            status_code=400,
+            detail=str(exc),
+        )
+
+    except Exception as exc:
+        conn.rollback()
+        print(f"Early Warning generation error: {exc}")
+
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to generate and save the early warning report.",
+        )
+
+    finally:
+        conn.close()
+
+
+# ---------------------------------------------------------
+# RETRIEVE LATEST SAVED EARLY WARNING REPORT
+# ---------------------------------------------------------
+
 @app.get("/projects/{pid}/early-warnings")
 def get_project_early_warnings(pid: int):
     project = fetch_project(pid)
@@ -2635,81 +2765,74 @@ def get_project_early_warnings(pid: int):
     try:
         cur = conn.cursor()
 
-        assessment_inputs = get_assessment_inputs(cur, pid)
+        saved_report = get_latest_early_warning_assessment(
+            cur,
+            pid,
+        )
 
-        if assessment_inputs is None:
+        if saved_report is None:
             raise HTTPException(
                 status_code=404,
-                detail="No saved assessment inputs found for this project.",
+                detail=(
+                    "No saved Early Warning assessment found. "
+                    "Generate one using the POST endpoint first."
+                ),
             )
 
-        cur.execute(
-            """
-            SELECT risk_id,
-                   risk_category,
-                   risk_score,
-                   risk_description,
-                   priority_level,
-                   score_type
-            FROM risk_assessments
-            WHERE project_id = %s
-              AND score_type = 'individual'
-            ORDER BY risk_id
-            """,
-            (pid,),
-        )
-
-        rows = cur.fetchall()
-
-        identified_risks = [
-            {
-                "risk_id": row[0],
-                "risk_category": row[1],
-                "risk_score": (
-                    float(row[2]) if row[2] is not None else None
-                ),
-                "risk_description": row[3],
-                "priority_level": row[4],
-                "score_type": row[5],
-            }
-            for row in rows
-        ]
-
-        warning_report = generate_early_warnings(
-            assessment_inputs=assessment_inputs,
-            identified_risks=identified_risks,
-        )
-
         return {
+            "warning_id": saved_report["warning_id"],
             "project_id": pid,
             "project_name": project["project_name"],
-            "assessment_inputs": assessment_inputs,
-            "identified_risks_analyzed": len(identified_risks),
-            "early_warning_report": warning_report,
+            "early_warning_report": saved_report["warning_report"],
+            "generated_at": saved_report["generated_at"],
         }
 
     except HTTPException:
         raise
 
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=400,
-            detail=str(exc),
-        )
+    except Exception as exc:
+        print(f"Early Warning retrieval error: {exc}")
 
-    except Exception:
         raise HTTPException(
             status_code=500,
-            detail="Unable to generate the early warning report.",
+            detail="Unable to retrieve the saved early warning report.",
         )
 
     finally:
         conn.close()
 
 
-# =========================================================
+# MILESTONE 4: RETRIEVE EARLY WARNING ASSESSMENT HISTORY
+
+@app.get("/projects/{pid}/early-warnings/history")
+def get_project_early_warning_history(pid: int):
+    project = fetch_project(pid)
+    conn = connect()
+
+    try:
+        cur = conn.cursor()
+
+        history = get_early_warning_history(cur, pid)
+
+        return {
+            "project_id": pid,
+            "project_name": project["project_name"],
+            "total_assessments": len(history),
+            "warning_history": history,
+        }
+
+    except Exception as exc:
+        print(f"Early Warning history error: {exc}")
+
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to retrieve Early Warning assessment history.",
+        )
+
+    finally:
+        conn.close()
+
 # MILESTONE 4: WHAT-IF ANALYSIS
-# =========================================================
 
 @app.post("/projects/{pid}/what-if-analysis")
 def perform_what_if_analysis(

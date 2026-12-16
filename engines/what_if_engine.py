@@ -1,3 +1,4 @@
+from engines.ml_prediction_engine import predict_failure_risk
 from assessment_models import RiskInput
 
 from engines.risk_calculator import (
@@ -111,6 +112,10 @@ def run_what_if_analysis(original_inputs, proposed_changes):
     original_result = calculate_assessment_result(original)
     simulated_result = calculate_assessment_result(simulated)
 
+    original_ml_prediction = predict_failure_risk(original)
+
+    simulated_ml_prediction = predict_failure_risk(simulated)
+
     original_score = original_result["overall_risk_score"]
     simulated_score = simulated_result["overall_risk_score"]
 
@@ -161,12 +166,14 @@ def run_what_if_analysis(original_inputs, proposed_changes):
 
         "original_assessment": {
             "inputs": original,
-            **original_result
+            **original_result,
+            "ml_prediction": original_ml_prediction
         },
 
         "simulated_assessment": {
             "inputs": simulated,
-            **simulated_result
+            **simulated_result,
+            "ml_prediction": simulated_ml_prediction
         },
 
         "changed_fields": changed_fields,
