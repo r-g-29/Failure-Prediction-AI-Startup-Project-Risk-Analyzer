@@ -78,3 +78,53 @@ export const getRoadmap = (id) => request(`/projects/${id}/roadmap`);
 // ------------------------------------------ Milestone 3: LangGraph AI agent
 export const runAgentAnalysis = (id, useGemini = true) =>
   post(`/projects/${id}/agent-analysis?use_gemini=${Boolean(useGemini)}`);
+
+// ------------------------------------------ Milestone 4: assessment inputs
+export const getAssessmentInputs = (id) => request(`/projects/${id}/assessment-inputs`);
+
+// ------------------------------------------ Milestone 4: ML failure prediction
+export const runFailurePrediction = (id) => post(`/projects/${id}/failure-prediction`);
+export const getFailurePredictions = (id) => request(`/projects/${id}/failure-predictions`);
+
+// ------------------------------------------ Milestone 4: early warnings
+export const runEarlyWarnings = (id) => post(`/projects/${id}/early-warnings`);
+export const getEarlyWarnings = (id) => request(`/projects/${id}/early-warnings`);
+export const getEarlyWarningHistory = (id) => request(`/projects/${id}/early-warnings/history`);
+
+// ------------------------------------------ Milestone 4: what-if simulator
+export const runWhatIfAnalysis = (id, changes) => post(`/projects/${id}/what-if-analysis`, changes);
+
+// ------------------------------------------ Comprehensive reports & PDF export
+export const generateReport = (id) => post(`/projects/${id}/reports`);
+export const listReports = (id) => request(`/projects/${id}/reports`);
+export const getReport = (id, reportId) => request(`/projects/${id}/reports/${reportId}`);
+
+export async function downloadReportPdf(id, reportId) {
+  let res;
+  try {
+    res = await fetch(`${API_URL}/projects/${id}/reports/${reportId}/pdf`);
+  } catch {
+    throw new Error("Cannot reach the backend. Is uvicorn running on " + API_URL + "?");
+  }
+  if (!res.ok) {
+    let detail = res.statusText;
+    try {
+      const data = await res.json();
+      if (typeof data.detail === "string") detail = data.detail;
+    } catch {
+      // ignore non-JSON error body
+    }
+    const err = new Error(detail || `PDF download failed (${res.status})`);
+    err.status = res.status;
+    throw err;
+  }
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `project-assessment-${id}-${reportId}.pdf`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}

@@ -19,6 +19,17 @@ export default function MarketAnalysis({ project, onReanalyze, busy }) {
   const trends = Array.isArray(m?.trends) ? m.trends : [];
   const xKey = trends[0] && "year" in trends[0] ? "year" : Object.keys(trends[0] || {})[0];
   const yKey = trends[0] && Object.keys(trends[0]).find((k) => k !== xKey);
+  const insights = Array.isArray(m?.industry_insights) ? m.industry_insights : [];
+  const meta = m?.source_metadata || {};
+  const indicators = Array.isArray(meta.external_indicators) ? meta.external_indicators : [];
+
+  const formatIndicatorVal = (v) => {
+    const num = Number(v);
+    if (Number.isNaN(num)) return String(v ?? "-");
+    if (num >= 1_000_000_000) return `${(num / 1_000_000_000).toFixed(2)}B`;
+    if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(2)}M`;
+    return num.toLocaleString(undefined, { maximumFractionDigits: 2 });
+  };
 
   return (
     <div className="card">
@@ -58,6 +69,38 @@ export default function MarketAnalysis({ project, onReanalyze, busy }) {
           )}
 
           {m?.summary && <p>{m.summary}</p>}
+
+          {insights.length > 0 && (
+            <div className="m3-steps-box" style={{ marginTop: 12 }}>
+              <span className="m3-sublabel">Industry Insights</span>
+              <ul className="m3-steps">
+                {insights.map((ins, i) => (
+                  <li key={i}>{ins}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {indicators.length > 0 && (
+            <div style={{ marginTop: 14 }}>
+              <h3>World Bank Market Indicators</h3>
+              <div className="m4-ind-grid">
+                {indicators.map((ind, i) => (
+                  <div className="metric" key={i}>
+                    <span>{ind.country} · {ind.year}</span>
+                    <b>{formatIndicatorVal(ind.value)}</b>
+                    <small className="muted">{ind.indicator}</small>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {meta?.disclaimer && (
+            <p className="muted" style={{ fontSize: 11.5, marginTop: 10 }}>
+              {meta.disclaimer}
+            </p>
+          )}
 
           <button onClick={onReanalyze} disabled={busy}>
             {busy ? "Analyzing..." : "Re-run analysis"}

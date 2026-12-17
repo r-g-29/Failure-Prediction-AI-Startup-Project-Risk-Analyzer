@@ -144,53 +144,79 @@ export default function AgentWorkflow({
 
           <div className="m3-agent-grid">
             {/* Executive Summary */}
-            <div className="card">
-              <h2>Assessment Summary</h2>
-              <div className="metrics">
-                <div className="metric">
-                  <span>Overall Risk</span>
-                  <b className={overall !== null ? `level ${riskTone(overall)} m3-num` : ""}>
-                    {round(overall)}
-                  </b>
-                  {summary.risk_level && (
-                    <small className="muted">{summary.risk_level} Risk</small>
-                  )}
-                </div>
-                <div className="metric">
-                  <span>Success Potential</span>
-                  <b className={success !== null ? `level ${goodTone(success)} m3-num` : ""}>
-                    {success !== null ? `${round(success)}%` : "-"}
-                  </b>
-                </div>
-                <div className="metric">
-                  <span>Feasibility</span>
-                  <b className={feas !== null ? `level ${goodTone(feas)} m3-num` : ""}>
-                    {feas !== null ? `${round(feas)}%` : "-"}
-                  </b>
-                  {summary.feasibility_level && (
-                    <small className="muted">{summary.feasibility_level}</small>
-                  )}
+            <div className="card m3-agent-summary">
+              <div className="m3-summary-section">
+                <h2>Assessment Summary</h2>
+                <div className="metrics m3-summary-metrics">
+                  <div className="metric">
+                    <span>Overall Risk</span>
+                    <b className={overall !== null ? `level ${riskTone(overall)} m3-num` : ""}>
+                      {round(overall)}
+                    </b>
+                    <div className="bar">
+                      <div
+                        className={`bar-fill ${overall !== null ? riskTone(overall) : ""}`}
+                        style={{ width: `${Math.max(0, Math.min(100, overall ?? 0))}%` }}
+                      />
+                    </div>
+                    <small className="muted">
+                      {summary.risk_level ? `${summary.risk_level} Risk` : "Risk Score"}
+                    </small>
+                  </div>
+                  <div className="metric">
+                    <span>Success Potential</span>
+                    <b className={success !== null ? `level ${goodTone(success)} m3-num` : ""}>
+                      {success !== null ? `${round(success)}%` : "-"}
+                    </b>
+                    <div className="bar">
+                      <div
+                        className={`bar-fill ${success !== null ? goodTone(success) : ""}`}
+                        style={{ width: `${Math.max(0, Math.min(100, success ?? 0))}%` }}
+                      />
+                    </div>
+                    <small className="muted">Potential Indicator</small>
+                  </div>
+                  <div className="metric">
+                    <span>Feasibility</span>
+                    <b className={feas !== null ? `level ${goodTone(feas)} m3-num` : ""}>
+                      {feas !== null ? `${round(feas)}%` : "-"}
+                    </b>
+                    <div className="bar">
+                      <div
+                        className={`bar-fill ${feas !== null ? goodTone(feas) : ""}`}
+                        style={{ width: `${Math.max(0, Math.min(100, feas ?? 0))}%` }}
+                      />
+                    </div>
+                    <small className="muted">
+                      {summary.feasibility_level || "TELOS Score"}
+                    </small>
+                  </div>
                 </div>
               </div>
 
-              <h3>Generated Outputs</h3>
-              <div className="metrics">
-                <div className="metric">
-                  <span>Recommendations</span>
-                  <b>{(report.recommendations || []).length}</b>
-                </div>
-                <div className="metric">
-                  <span>Mitigation Plans</span>
-                  <b>{(report.mitigation_plans || []).length}</b>
-                </div>
-                <div className="metric">
-                  <span>Roadmap Tasks</span>
-                  <b>{report.roadmap?.total_tasks ?? 0}</b>
+              <div className="m3-summary-section">
+                <h3 style={{ marginTop: 0 }}>Generated Outputs</h3>
+                <div className="metrics m3-summary-metrics">
+                  <div className="metric">
+                    <span>Recommendations</span>
+                    <b>{(report.recommendations || []).length}</b>
+                    <small className="muted">Strategic actions</small>
+                  </div>
+                  <div className="metric">
+                    <span>Mitigation Plans</span>
+                    <b>{(report.mitigation_plans || []).length}</b>
+                    <small className="muted">Risk responses</small>
+                  </div>
+                  <div className="metric">
+                    <span>Roadmap Tasks</span>
+                    <b>{report.roadmap?.total_tasks ?? 0}</b>
+                    <small className="muted">Phased tasks</small>
+                  </div>
                 </div>
               </div>
 
               {onNavigate && (
-                <div className="btn-row">
+                <div className="m3-btn-grid">
                   <button
                     type="button"
                     className="rerun"

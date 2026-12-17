@@ -6,6 +6,11 @@ import {
   generateMitigations, getMitigations,
   generateRoadmap, getRoadmap,
   runAgentAnalysis,
+  getAssessmentInputs,
+  runFailurePrediction, getFailurePredictions,
+  runEarlyWarnings, getEarlyWarnings, getEarlyWarningHistory,
+  runWhatIfAnalysis,
+  generateReport, listReports, getReport, downloadReportPdf,
 } from "./api";
 import ProjectForm from "./components/ProjectForm";
 import MarketAnalysis from "./components/MarketAnalysis";
@@ -17,6 +22,9 @@ import RecommendationsPanel from "./components/RecommendationsPanel";
 import MitigationsPanel from "./components/MitigationsPanel";
 import ExecutionRoadmap from "./components/ExecutionRoadmap";
 import AgentWorkflow from "./components/AgentWorkflow";
+import PredictionsWarningsPanel from "./components/PredictionsWarningsPanel";
+import WhatIfSimulator from "./components/WhatIfSimulator";
+import ReportsPanel from "./components/ReportsPanel";
 
 const TABS = [
   "Project Input",
@@ -24,6 +32,9 @@ const TABS = [
   "Strategy & Mitigations",
   "Execution Roadmap",
   "AI Agent",
+  "Predictions & Warnings",
+  "What-If Simulator",
+  "Reports",
 ];
 
 
@@ -50,6 +61,22 @@ export default function App() {
   const [roadmapBusy, setRoadmapBusy] = useState(false);
   const [agentBusy, setAgentBusy] = useState(false);
 
+  // Milestone 4 & Reports state
+  const [assessmentInputs, setAssessmentInputs] = useState(null);
+  const [latestPrediction, setLatestPrediction] = useState(null);
+  const [predictionHistory, setPredictionHistory] = useState(null);
+  const [earlyWarning, setEarlyWarning] = useState(null);
+  const [warningHistory, setWarningHistory] = useState(null);
+  const [whatIfResult, setWhatIfResult] = useState(null);
+  const [reportsList, setReportsList] = useState([]);
+  const [activeReport, setActiveReport] = useState(null);
+  const [m4Loading, setM4Loading] = useState(false);
+  const [predBusy, setPredBusy] = useState(false);
+  const [warnBusy, setWarnBusy] = useState(false);
+  const [whatIfBusy, setWhatIfBusy] = useState(false);
+  const [reportBusy, setReportBusy] = useState(false);
+  const [pdfBusyId, setPdfBusyId] = useState(null);
+
   const reportApiError = (context, err, uiMessage = "Something went wrong. Please try again.") => {
     console.error(`${context}:`, err?.message || err, err);
     setError(uiMessage);
@@ -68,6 +95,24 @@ export default function App() {
       getRoadmap(pid).catch(ignore404),
     ]);
     return { recs, mits, rm };
+  };
+
+  const fetchMilestone4AndReports = async (pid) => {
+    const ignore404 = (e) => (e.status === 404 ? null : Promise.reject(e));
+    const [inputsRes, predHist, latestWarn, warnHist, reps] = await Promise.all([
+      getAssessmentInputs(pid).catch(ignore404),
+      getFailurePredictions(pid).catch(ignore404),
+      getEarlyWarnings(pid).catch(ignore404),
+      getEarlyWarningHistory(pid).catch(ignore404),
+      listReports(pid).catch(ignore404),
+    ]);
+    return {
+      inputs: inputsRes?.assessment_inputs ?? null,
+      predHist,
+      latestWarn,
+      warnHist,
+      reps: reps?.reports || [],
+    };
   };
 
   
@@ -99,6 +144,15 @@ export default function App() {
       setRoadmap(null);
       setAgentReport(null);
       setM3Loading(true);
+      setAssessmentInputs(null);
+      setLatestPrediction(null);
+      setPredictionHistory(null);
+      setEarlyWarning(null);
+      setWarningHistory(null);
+      setWhatIfResult(null);
+      setReportsList([]);
+      setActiveReport(null);
+      setM4Loading(true);
     });
 
     fetchMilestone3(project.project_id)
@@ -110,6 +164,18 @@ export default function App() {
       })
       .catch((e) => { if (!cancelled) reportApiError("Failed to load Milestone 3 data", e); })
       .finally(() => { if (!cancelled) setM3Loading(false); });
+
+    fetchMilestone4AndReports(project.project_id)
+      .then(({ inputs, predHist, latestWarn, warnHist, reps }) => {
+        if (cancelled) return;
+        setAssessmentInputs(inputs);
+        setPredictionHistory(predHist);
+        setEarlyWarning(latestWarn);
+        setWarningHistory(warnHist);
+        setReportsList(reps);
+      })
+      .catch((e) => { if (!cancelled) reportApiError("Failed to load Milestone 4 & reports", e); })
+      .finally(() => { if (!cancelled) setM4Loading(false); });
 
     return () => { cancelled = true; };
   }, [project?.project_id]);
@@ -187,6 +253,14 @@ export default function App() {
         setMitigations(null);
         setRoadmap(null);
         setAgentReport(null);
+        setAssessmentInputs(null);
+        setLatestPrediction(null);
+        setPredictionHistory(null);
+        setEarlyWarning(null);
+        setWarningHistory(null);
+        setWhatIfResult(null);
+        setReportsList([]);
+        setActiveReport(null);
       }
       refreshList();
     } catch (e) { reportApiError("Delete failed", e); }
@@ -197,11 +271,20 @@ export default function App() {
     try {
       await evaluateProject(project.project_id, payload);
       setResults(await getEvaluationResults(project.project_id));
-      const { recs, mits, rm } = await fetchMilestone3(project.project_id);
+      const [{ recs, mits, rm }, m4] = await Promise.all([
+        fetchMilestone3(project.project_id),
+        fetchMilestone4AndReports(project.project_id),
+      ]);
       setRecommendations(recs);
       setMitigations(mits);
       setRoadmap(rm);
       setAgentReport(null);
+      setAssessmentInputs(m4.inputs);
+      setPredictionHistory(m4.predHist);
+      setEarlyWarning(m4.latestWarn);
+      setWarningHistory(m4.warnHist);
+      setLatestPrediction(null);
+      setWhatIfResult(null);
     } catch (e) {
       reportApiError("Evaluation failed", e);
     } finally {
@@ -262,6 +345,83 @@ export default function App() {
       reportApiError("AI Agent failed", e);
     } finally {
       setAgentBusy(false);
+    }
+  };
+
+  const handleRunPrediction = async () => {
+    if (!project?.project_id) return;
+    setPredBusy(true); setError("");
+    try {
+      const res = await runFailurePrediction(project.project_id);
+      setLatestPrediction(res);
+      setPredictionHistory(await getFailurePredictions(project.project_id));
+    } catch (e) {
+      reportApiError("Failure prediction failed", e);
+    } finally {
+      setPredBusy(false);
+    }
+  };
+
+  const handleRunWarnings = async () => {
+    if (!project?.project_id) return;
+    setWarnBusy(true); setError("");
+    try {
+      const res = await runEarlyWarnings(project.project_id);
+      setEarlyWarning({ ...res, uses_current_ratings: true });
+      setWarningHistory(await getEarlyWarningHistory(project.project_id));
+    } catch (e) {
+      reportApiError("Early warning generation failed", e);
+    } finally {
+      setWarnBusy(false);
+    }
+  };
+
+  const handleSimulateWhatIf = async (changes) => {
+    if (!project?.project_id) return;
+    setWhatIfBusy(true); setError("");
+    try {
+      setWhatIfResult(await runWhatIfAnalysis(project.project_id, changes));
+    } catch (e) {
+      reportApiError("What-if analysis failed", e);
+    } finally {
+      setWhatIfBusy(false);
+    }
+  };
+
+  const handleGenerateReport = async () => {
+    if (!project?.project_id) return;
+    setReportBusy(true); setError("");
+    try {
+      const res = await generateReport(project.project_id);
+      setActiveReport(res);
+      const listRes = await listReports(project.project_id);
+      setReportsList(listRes?.reports || []);
+    } catch (e) {
+      reportApiError("Report generation failed", e);
+    } finally {
+      setReportBusy(false);
+    }
+  };
+
+  const handleSelectReport = async (reportId) => {
+    if (!project?.project_id) return;
+    setError("");
+    try {
+      setActiveReport(await getReport(project.project_id, reportId));
+    } catch (e) {
+      reportApiError("Failed to load report", e);
+    }
+  };
+
+  const handleDownloadPdf = async (reportId) => {
+    if (!project?.project_id) return;
+    setPdfBusyId(reportId); setError("");
+    try {
+      await downloadReportPdf(project.project_id, reportId);
+    } catch (e) {
+      reportApiError("PDF download failed", e);
+    } finally {
+      setPdfBusyId(null);
     }
   };
 
@@ -403,6 +563,86 @@ export default function App() {
                 busy={agentBusy}
                 onRun={handleRunAgent}
                 onNavigate={setTab}
+              />
+            )}
+          </div>
+        </div>
+      )}
+
+      {tab === "Predictions & Warnings" && (
+        <div className="layout-risk">
+          <ProjectList {...listProps} />
+          <div className="stack">
+            {!project ? (
+              <div className="card">
+                <h2>ML Failure Prediction &amp; Early Warnings</h2>
+                <p className="muted">Pick a project from the list first.</p>
+              </div>
+            ) : (
+              <PredictionsWarningsPanel
+                project={project}
+                assessmentInputs={assessmentInputs}
+                latestPrediction={latestPrediction}
+                predictionHistory={predictionHistory}
+                earlyWarning={earlyWarning}
+                warningHistory={warningHistory}
+                loading={m4Loading}
+                predBusy={predBusy}
+                warnBusy={warnBusy}
+                onRunPrediction={handleRunPrediction}
+                onRunWarnings={handleRunWarnings}
+                onGoToEvaluation={() => setTab("Risk Assessment")}
+              />
+            )}
+          </div>
+        </div>
+      )}
+
+      {tab === "What-If Simulator" && (
+        <div className="layout-risk">
+          <ProjectList {...listProps} />
+          <div className="stack">
+            {!project ? (
+              <div className="card">
+                <h2>What-If Risk Simulator</h2>
+                <p className="muted">Pick a project from the list first.</p>
+              </div>
+            ) : (
+              <WhatIfSimulator
+                key={`${project.project_id}-${JSON.stringify(assessmentInputs)}`}
+                project={project}
+                assessmentInputs={assessmentInputs}
+                result={whatIfResult}
+                loading={m4Loading}
+                busy={whatIfBusy}
+                onSimulate={handleSimulateWhatIf}
+                onGoToEvaluation={() => setTab("Risk Assessment")}
+              />
+            )}
+          </div>
+        </div>
+      )}
+
+      {tab === "Reports" && (
+        <div className="layout-risk">
+          <ProjectList {...listProps} />
+          <div className="stack">
+            {!project ? (
+              <div className="card">
+                <h2>Comprehensive Assessment Reports</h2>
+                <p className="muted">Pick a project from the list first.</p>
+              </div>
+            ) : (
+              <ReportsPanel
+                project={project}
+                reports={reportsList}
+                activeReport={activeReport}
+                loading={m4Loading}
+                busy={reportBusy}
+                pdfBusyId={pdfBusyId}
+                onGenerate={handleGenerateReport}
+                onSelectReport={handleSelectReport}
+                onDownloadPdf={handleDownloadPdf}
               />
             )}
           </div>
