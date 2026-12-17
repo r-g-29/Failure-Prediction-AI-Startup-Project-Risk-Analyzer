@@ -101,35 +101,65 @@ def initialize_milestone4_schema(conn):
                 DEFAULT CURRENT_TIMESTAMP;
         """)
 
+        # Index for assessment inputs.
         cur.execute("""
             CREATE INDEX IF NOT EXISTS
             idx_project_assessment_inputs_project
             ON project_assessment_inputs(project_id);
         """)
 
+        # Index for feasibility assessments.
         cur.execute("""
             CREATE INDEX IF NOT EXISTS
             idx_feasibility_assessments_project
             ON feasibility_assessments(project_id);
         """)
 
+        # Store Random Forest prediction history.
         cur.execute("""
             CREATE TABLE IF NOT EXISTS failure_predictions (
                 prediction_id SERIAL PRIMARY KEY,
+
                 project_id INTEGER NOT NULL
                     REFERENCES projects(project_id) ON DELETE CASCADE,
+
                 predicted_risk_level VARCHAR(30) NOT NULL,
                 model_confidence NUMERIC(5,2),
                 class_probabilities JSONB NOT NULL,
                 assessment_inputs JSONB NOT NULL,
                 model_type VARCHAR(100),
                 label_source VARCHAR(100),
-                predicted_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP);
+
+                predicted_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
         """)
 
+        # Index for Random Forest prediction history.
         cur.execute("""
-            CREATE INDEX IF NOT EXISTS idx_failure_predictions_project
+            CREATE INDEX IF NOT EXISTS
+            idx_failure_predictions_project
             ON failure_predictions(project_id);
+        """)
+
+        # Store Early Warning assessment history.
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS early_warning_assessments (
+                warning_id SERIAL PRIMARY KEY,
+
+                project_id INTEGER NOT NULL
+                    REFERENCES projects(project_id) ON DELETE CASCADE,
+
+                warning_report JSONB NOT NULL,
+
+                generated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
+        """)
+
+        # Index for Early Warning history.
+        cur.execute("""
+            CREATE INDEX IF NOT EXISTS
+            idx_early_warning_assessments_project
+            ON early_warning_assessments(project_id);
         """)
 
 
@@ -206,3 +236,83 @@ def get_assessment_inputs(cursor, project_id):
         return None
 
     return dict(zip(ASSESSMENT_FIELDS, row))
+
+
+def save_early_warning_assessment(cursor, project_id, warning_report):
+    """
+    Save a generated Early Warning assessment.
+
+    Each generated report is stored as a separate record
+    to preserve assessment history.
+    """
+
+    import json
+
+    cursor.execute("""
+        INSERT INTO early_warning_assessments (
+            project_id,
+            warning_report
+        )
+        VALUES (%s, %s::jsonb)
+        RETURNING warning_id, generated_at;
+    """, (
+        project_id,
+        json.dumps(warning_report)
+    ))
+
+    return cursor.fetchone()
+
+
+def get_latest_early_warning_assessment(cursor, project_id):
+    """Retrieve the latest saved Early Warning assessment."""
+
+    cursor.execute("""
+        SELECT
+            warning_id,
+            project_id,
+            warning_report,
+            generated_at
+        FROM early_warning_assessments
+        WHERE project_id = %s
+        ORDER BY generated_at DESC, warning_id DESC
+        LIMIT 1;
+    """, (project_id,))
+
+    row = cursor.fetchone()
+
+    if row is None:
+        return None
+
+    return {
+        "warning_id": row[0],
+        "project_id": row[1],
+        "warning_report": row[2],
+        "generated_at": row[3]
+    }
+
+
+def get_early_warning_history(cursor, project_id):
+    """Retrieve all saved Early Warning assessments."""
+
+    cursor.execute("""
+        SELECT
+            warning_id,
+            project_id,
+            warning_report,
+            generated_at
+        FROM early_warning_assessments
+        WHERE project_id = %s
+        ORDER BY generated_at DESC, warning_id DESC;
+    """, (project_id,))
+
+    rows = cursor.fetchall()
+
+    return [
+        {
+            "warning_id": row[0],
+            "project_id": row[1],
+            "warning_report": row[2],
+            "generated_at": row[3]
+        }
+        for row in rows
+    ]

@@ -186,3 +186,6 @@ class WhatIfRequest(BaseModel):
     resource_availability: Optional[int] = Field(default=None, ge=1, le=5)
     competition_intensity: Optional[int] = Field(default=None, ge=1, le=5)
     regulatory_complexity: Optional[int] = Field(default=None, ge=1, le=5)
+
+    class Config:
+        extra = "forbid"

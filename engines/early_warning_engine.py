@@ -1,4 +1,5 @@
 
+from engines.ml_prediction_engine import predict_failure_risk
 ASSESSMENT_FIELDS = [
     "budget_adequacy",
     "market_validation",
@@ -242,14 +243,14 @@ def generate_individual_risk_warnings(identified_risks):
     return warnings
 
 
+
 def generate_early_warnings(
     assessment_inputs,
     identified_risks=None
 ):
     """
-    Generate an evidence-based early warning report.
-
-    Uses assessment ratings and explicitly identified risks.
+    Generate a hybrid early warning report using
+    rule-based assessment and Random Forest prediction.
     """
 
     validated_inputs = validate_inputs(assessment_inputs)
@@ -260,16 +261,51 @@ def generate_early_warnings(
     if not isinstance(identified_risks, list):
         raise ValueError("Identified risks must be a list.")
 
+    # 1. Calculate rule-based category risk scores
     category_scores = calculate_category_risk_scores(
         validated_inputs
     )
 
+    # 2. Generate assessment category warnings
     warnings = generate_category_warnings(category_scores)
 
+    # 3. Generate warnings for identified project risks
     warnings.extend(
         generate_individual_risk_warnings(identified_risks)
     )
 
+    # 4. Generate Random Forest prediction
+    ml_result = predict_failure_risk(validated_inputs)
+
+    # 5. Add ML prediction to early warnings
+    ml_severity = {
+        "Low": "Low",
+        "Medium": "Medium",
+        "High": "High"
+    }
+
+    predicted_level = ml_result["predicted_risk_level"]
+
+    warnings.append({
+        "warning_type": "ml_prediction",
+        "category": "overall_project_risk",
+        "title": "Random Forest Risk Prediction",
+        "severity": ml_severity[predicted_level],
+        "risk_score": None,
+        "description": (
+            f"Random Forest predicts {predicted_level} "
+            f"project risk with "
+            f"{ml_result['model_confidence']}% model confidence."
+        ),
+        "recommended_actions": [
+            "Review the predicted project risk level.",
+            "Investigate the factors contributing to the prediction.",
+            "Monitor project assessment indicators regularly."
+        ],
+        "source": "random_forest"
+    })
+
+    # 6. Sort warnings by severity
     severity_order = {
         "High": 0,
         "Medium": 1,
@@ -283,6 +319,7 @@ def generate_early_warnings(
         )
     )
 
+    # 7. Calculate warning counts
     high_count = sum(
         warning["severity"] == "High"
         for warning in warnings
@@ -293,6 +330,12 @@ def generate_early_warnings(
         for warning in warnings
     )
 
+    low_count = sum(
+        warning["severity"] == "Low"
+        for warning in warnings
+    )
+
+    # 8. Determine overall warning status
     if high_count:
         overall_status = "Immediate Attention Required"
     elif medium_count:
@@ -303,14 +346,19 @@ def generate_early_warnings(
     return {
         "overall_status": overall_status,
         "total_warnings": len(warnings),
+
         "warning_summary": {
             "high": high_count,
             "medium": medium_count,
-            "low": 0
+            "low": low_count
         },
+
         "category_risk_scores": {
             category: round(score, 2)
             for category, score in category_scores.items()
         },
+
+        "ml_prediction": ml_result,
+
         "warnings": warnings
     }

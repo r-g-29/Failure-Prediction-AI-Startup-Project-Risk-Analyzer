@@ -1,11 +1,12 @@
-﻿
+
 import json
 import os
 from typing import Any, Dict, Optional
 
 import psycopg2
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import Response
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
@@ -32,9 +33,16 @@ from database.milestone4_schema import (
     initialize_milestone4_schema,
     save_assessment_inputs,
     get_assessment_inputs,
+    save_early_warning_assessment,
+    get_latest_early_warning_assessment,
+    get_early_warning_history,
 )
 
-from analysis import analyze
+from database.core_schema import initialize_core_schema
+from services.market_intelligence_service import (
+    build_market_analysis, save_market_analysis, get_latest_market_analysis,
+)
+from services.report_service import create_report, list_reports, get_report, get_report_pdf
 
 
 # =========================================================
@@ -62,6 +70,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
 
 PROJECT_COLS = [
     "project_id",
@@ -222,12 +231,12 @@ def invalidate_milestone3_outputs(cur, pid):
     Invalidate recommendations and roadmaps when their source
     assessment data changes.
 
-    Existing mitigation plans are not directly deleted here.
-    When risk assessments are replaced, their linked mitigation
-    plans are deleted through the risk_id foreign-key cascade.
+    Recommendations, mitigations and roadmaps are invalidated because
+    their source assessment context may have changed.
     """
 
     ensure_recommendations_table(cur)
+    ensure_mitigation_table(cur)
     ensure_roadmap_table(cur)
 
     cur.execute(
@@ -237,6 +246,10 @@ def invalidate_milestone3_outputs(cur, pid):
 
     cur.execute(
         "DELETE FROM project_roadmaps WHERE project_id = %s",
+        (pid,),
+    )
+    cur.execute(
+        "DELETE FROM mitigation_plans WHERE project_id = %s",
         (pid,),
     )
 
@@ -569,6 +582,7 @@ def save_milestone2_results(
     try:
         cur = conn.cursor()
 
+        cur.execute("DELETE FROM mitigation_plans WHERE project_id = %s", (pid,))
         cur.execute(
             """
             DELETE FROM risk_assessments
@@ -634,7 +648,7 @@ def read_root():
 # =========================================================
 
 @app.post("/projects", status_code=201)
-def add_project(p: Project):
+def add_project(p: Project, request: Request):
     if (
         p.budget <= 0
         or "@" not in p.email
@@ -650,18 +664,24 @@ def add_project(p: Project):
     try:
         cur = conn.cursor()
 
-        cur.execute(
-            """
-            INSERT INTO users (name, email)
-            VALUES (%s, %s)
-            ON CONFLICT (email)
-            DO UPDATE SET name = EXCLUDED.name
-            RETURNING user_id
-            """,
-            (p.name, p.email),
-        )
-
-        user_id = cur.fetchone()[0]
+        authenticated_user_id = getattr(request.state, "user_id", None)
+        if authenticated_user_id is not None:
+            user_id = authenticated_user_id
+        else:
+            # Backward-compatible development flow for the existing frontend.
+            cur.execute(
+                "INSERT INTO users (name, email) VALUES (%s, %s) ON CONFLICT DO NOTHING RETURNING user_id",
+                (p.name.strip(), p.email.strip().lower()),
+            )
+            inserted = cur.fetchone()
+            if inserted:
+                user_id = inserted[0]
+            else:
+                cur.execute("SELECT user_id FROM users WHERE LOWER(email) = %s", (p.email.strip().lower(),))
+                existing = cur.fetchone()
+                if not existing:
+                    raise RuntimeError("Unable to resolve the project owner account.")
+                user_id = existing[0]
 
         cur.execute(
             """
@@ -703,20 +723,24 @@ def add_project(p: Project):
 
 
 @app.get("/projects")
-def list_projects():
+def list_projects(request: Request):
     conn = connect()
 
     try:
         cur = conn.cursor()
 
-        cur.execute(
-            """
-            SELECT project_id, project_name, project_type,
-                   budget, target_market, description
-            FROM projects
-            ORDER BY project_id DESC
-            """
-        )
+        user_id = getattr(request.state, "user_id", None)
+        if user_id is None:
+            cur.execute(
+                """SELECT project_id, project_name, project_type, budget, target_market, description
+                   FROM projects ORDER BY project_id DESC"""
+            )
+        else:
+            cur.execute(
+                """SELECT project_id, project_name, project_type, budget, target_market, description
+                   FROM projects WHERE user_id = %s ORDER BY project_id DESC""",
+                (user_id,),
+            )
 
         rows = cur.fetchall()
 
@@ -735,7 +759,7 @@ def get_project(pid: int):
 
 
 @app.put("/projects/{pid}")
-def update_project(pid: int, p: Project):
+def update_project(pid: int, p: Project, request: Request):
     if (
         p.budget <= 0
         or "@" not in p.email
@@ -770,14 +794,11 @@ def update_project(pid: int, p: Project):
 
         user_id = row[0]
 
-        cur.execute(
-            """
-            UPDATE users
-            SET name = %s, email = %s
-            WHERE user_id = %s
-            """,
-            (p.name, p.email, user_id),
-        )
+        if getattr(request.state, "user_id", None) is None:
+            cur.execute(
+                "UPDATE users SET name = %s, email = %s WHERE user_id = %s",
+                (p.name.strip(), p.email.strip().lower(), user_id),
+            )
 
         cur.execute(
             """
@@ -786,7 +807,8 @@ def update_project(pid: int, p: Project):
                 project_type = %s,
                 budget = %s,
                 target_market = %s,
-                description = %s
+                description = %s,
+                updated_at = CURRENT_TIMESTAMP
             WHERE project_id = %s
             """,
             (
@@ -801,6 +823,9 @@ def update_project(pid: int, p: Project):
 
         conn.commit()
 
+    except psycopg2.errors.UniqueViolation:
+        conn.rollback()
+        raise HTTPException(status_code=409, detail="That email address is already associated with another account.")
     except Exception:
         conn.rollback()
         raise
@@ -832,15 +857,16 @@ def delete_project(pid: int):
                 detail="Project not found.",
             )
 
-        cur.execute(
-            "DELETE FROM competitor_analysis WHERE project_id = %s",
-            (pid,),
-        )
-
-        cur.execute(
-            "DELETE FROM projects WHERE project_id = %s",
-            (pid,),
-        )
+        # Explicit child cleanup also supports legacy databases whose foreign
+        # keys were created without ON DELETE CASCADE.
+        for table in (
+            "mitigation_plans", "project_recommendations", "project_roadmaps",
+            "assessment_reports", "market_analysis_reports", "early_warning_assessments",
+            "failure_predictions", "project_assessment_inputs", "feasibility_assessments",
+            "competitor_analysis", "swot_analysis", "success_predictions", "risk_assessments",
+        ):
+            cur.execute(f"DELETE FROM {table} WHERE project_id = %s", (pid,))
+        cur.execute("DELETE FROM projects WHERE project_id = %s", (pid,))
 
         conn.commit()
 
@@ -866,13 +892,9 @@ def market_analysis(pid: int):
     project = fetch_project(pid)
 
     try:
-        result = analyze(project)
-
+        result = build_market_analysis(project)
     except Exception as exc:
-        raise HTTPException(
-            status_code=502,
-            detail=f"Analysis failed: {str(exc)}",
-        )
+        raise HTTPException(status_code=502, detail=f"Market analysis failed: {str(exc)}")
 
     conn = connect()
 
@@ -909,6 +931,7 @@ def market_analysis(pid: int):
                 ),
             )
 
+        save_market_analysis(cur, pid, result)
         conn.commit()
 
     except Exception:
@@ -949,17 +972,22 @@ def get_market_analysis(pid: int):
     finally:
         conn.close()
 
+    conn2 = connect()
+    try:
+        saved = get_latest_market_analysis(conn2.cursor(), pid)
+    finally:
+        conn2.close()
     return {
         "project_id": pid,
+        "tam": saved.get("tam") if saved else None,
+        "sam": saved.get("sam") if saved else None,
+        "som": saved.get("som") if saved else None,
+        "trends": saved.get("trends", []) if saved else [],
+        "industry_insights": saved.get("industry_insights", []) if saved else [],
+        "source_metadata": saved.get("source_metadata", {}) if saved else {},
         "competitors": [
-            {
-                "name": row[0],
-                "type": row[1],
-                "market_share": row[2],
-                "revenue": row[3],
-                "growth": row[4],
-                "risk": row[5],
-            }
+            {"name": row[0], "type": row[1], "market_share": row[2],
+             "revenue": row[3], "growth": row[4], "risk": row[5]}
             for row in rows
         ],
     }
@@ -984,6 +1012,7 @@ def run_risk_assessment(
         try:
             cur = conn.cursor()
 
+            cur.execute("DELETE FROM mitigation_plans WHERE project_id = %s", (pid,))
             cur.execute(
                 "DELETE FROM risk_assessments WHERE project_id = %s",
                 (pid,),
@@ -2484,7 +2513,12 @@ def initialize_database():
     conn = connect()
 
     try:
+        initialize_core_schema(conn)
         initialize_milestone4_schema(conn)
+        with conn.cursor() as cur:
+            ensure_recommendations_table(cur)
+            ensure_mitigation_table(cur)
+            ensure_roadmap_table(cur)
         conn.commit()
 
     except Exception:
@@ -2595,6 +2629,7 @@ def get_failure_prediction_history(pid: int):
         )
 
         rows = cur.fetchall()
+        current_inputs = get_assessment_inputs(cur, pid)
 
         history = [
             {
@@ -2608,6 +2643,7 @@ def get_failure_prediction_history(pid: int):
                 "model_type": row[5],
                 "label_source": row[6],
                 "predicted_at": row[7],
+                "uses_current_ratings": bool(current_inputs is not None and row[4] == current_inputs),
             }
             for row in rows
         ]
@@ -2627,6 +2663,135 @@ def get_failure_prediction_history(pid: int):
 # MILESTONE 4: EARLY WARNING SYSTEM
 # =========================================================
 
+def generate_project_early_warning_report(cur, pid):
+    """
+    Generate Early Warning report using saved assessment inputs,
+    identified risks, and the Random Forest prediction.
+    """
+
+    assessment_inputs = get_assessment_inputs(cur, pid)
+
+    if assessment_inputs is None:
+        raise HTTPException(
+            status_code=404,
+            detail="No saved assessment inputs found for this project.",
+        )
+
+    # Retrieve individually identified risks.
+    cur.execute(
+        """
+        SELECT risk_id,
+               risk_category,
+               risk_score,
+               risk_description,
+               priority_level,
+               score_type
+        FROM risk_assessments
+        WHERE project_id = %s
+          AND score_type = 'individual'
+        ORDER BY risk_id
+        """,
+        (pid,),
+    )
+
+    rows = cur.fetchall()
+
+    identified_risks = [
+        {
+            "risk_id": row[0],
+            "risk_category": row[1],
+            "risk_score": (
+                float(row[2]) if row[2] is not None else None
+            ),
+            "risk_description": row[3],
+            "priority_level": row[4],
+            "score_type": row[5],
+        }
+        for row in rows
+    ]
+
+    # Generate warnings using the existing engine.
+    warning_report = generate_early_warnings(
+        assessment_inputs=assessment_inputs,
+        identified_risks=identified_risks,
+    )
+    # Store an immutable snapshot so later reports can flag stale warnings.
+    warning_report["assessment_inputs"] = assessment_inputs
+
+    return {
+        "assessment_inputs": assessment_inputs,
+        "identified_risks_analyzed": len(identified_risks),
+        "early_warning_report": warning_report,
+    }
+
+
+# ---------------------------------------------------------
+# GENERATE AND SAVE EARLY WARNINGS
+# ---------------------------------------------------------
+
+@app.post("/projects/{pid}/early-warnings")
+def create_project_early_warnings(pid: int):
+    project = fetch_project(pid)
+    conn = connect()
+
+    try:
+        cur = conn.cursor()
+
+        # Generate the report.
+        result = generate_project_early_warning_report(cur, pid)
+
+        warning_report = result["early_warning_report"]
+
+        # Save the complete report in PostgreSQL.
+        saved_row = save_early_warning_assessment(
+            cur,
+            pid,
+            warning_report,
+        )
+
+        conn.commit()
+
+        return {
+            "message": "Early Warning assessment generated and saved successfully.",
+            "warning_id": saved_row[0],
+            "project_id": pid,
+            "project_name": project["project_name"],
+            "assessment_inputs": result["assessment_inputs"],
+            "identified_risks_analyzed": result[
+                "identified_risks_analyzed"
+            ],
+            "early_warning_report": warning_report,
+            "generated_at": saved_row[1],
+        }
+
+    except HTTPException:
+        conn.rollback()
+        raise
+
+    except ValueError as exc:
+        conn.rollback()
+        raise HTTPException(
+            status_code=400,
+            detail=str(exc),
+        )
+
+    except Exception as exc:
+        conn.rollback()
+        print(f"Early Warning generation error: {exc}")
+
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to generate and save the early warning report.",
+        )
+
+    finally:
+        conn.close()
+
+
+# ---------------------------------------------------------
+# RETRIEVE LATEST SAVED EARLY WARNING REPORT
+# ---------------------------------------------------------
+
 @app.get("/projects/{pid}/early-warnings")
 def get_project_early_warnings(pid: int):
     project = fetch_project(pid)
@@ -2635,81 +2800,78 @@ def get_project_early_warnings(pid: int):
     try:
         cur = conn.cursor()
 
-        assessment_inputs = get_assessment_inputs(cur, pid)
+        saved_report = get_latest_early_warning_assessment(
+            cur,
+            pid,
+        )
 
-        if assessment_inputs is None:
+        if saved_report is None:
             raise HTTPException(
                 status_code=404,
-                detail="No saved assessment inputs found for this project.",
+                detail=(
+                    "No saved Early Warning assessment found. "
+                    "Generate one using the POST endpoint first."
+                ),
             )
 
-        cur.execute(
-            """
-            SELECT risk_id,
-                   risk_category,
-                   risk_score,
-                   risk_description,
-                   priority_level,
-                   score_type
-            FROM risk_assessments
-            WHERE project_id = %s
-              AND score_type = 'individual'
-            ORDER BY risk_id
-            """,
-            (pid,),
-        )
-
-        rows = cur.fetchall()
-
-        identified_risks = [
-            {
-                "risk_id": row[0],
-                "risk_category": row[1],
-                "risk_score": (
-                    float(row[2]) if row[2] is not None else None
-                ),
-                "risk_description": row[3],
-                "priority_level": row[4],
-                "score_type": row[5],
-            }
-            for row in rows
-        ]
-
-        warning_report = generate_early_warnings(
-            assessment_inputs=assessment_inputs,
-            identified_risks=identified_risks,
-        )
-
+        current_inputs = get_assessment_inputs(cur, pid)
+        warning_data = saved_report["warning_report"] or {}
+        warning_inputs = warning_data.get("assessment_inputs") if isinstance(warning_data, dict) else None
         return {
+            "warning_id": saved_report["warning_id"],
             "project_id": pid,
             "project_name": project["project_name"],
-            "assessment_inputs": assessment_inputs,
-            "identified_risks_analyzed": len(identified_risks),
-            "early_warning_report": warning_report,
+            "early_warning_report": warning_data,
+            "uses_current_ratings": bool(current_inputs is not None and warning_inputs == current_inputs),
+            "generated_at": saved_report["generated_at"],
         }
 
     except HTTPException:
         raise
 
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=400,
-            detail=str(exc),
-        )
+    except Exception as exc:
+        print(f"Early Warning retrieval error: {exc}")
 
-    except Exception:
         raise HTTPException(
             status_code=500,
-            detail="Unable to generate the early warning report.",
+            detail="Unable to retrieve the saved early warning report.",
         )
 
     finally:
         conn.close()
 
 
-# =========================================================
+# MILESTONE 4: RETRIEVE EARLY WARNING ASSESSMENT HISTORY
+
+@app.get("/projects/{pid}/early-warnings/history")
+def get_project_early_warning_history(pid: int):
+    project = fetch_project(pid)
+    conn = connect()
+
+    try:
+        cur = conn.cursor()
+
+        history = get_early_warning_history(cur, pid)
+
+        return {
+            "project_id": pid,
+            "project_name": project["project_name"],
+            "total_assessments": len(history),
+            "warning_history": history,
+        }
+
+    except Exception as exc:
+        print(f"Early Warning history error: {exc}")
+
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to retrieve Early Warning assessment history.",
+        )
+
+    finally:
+        conn.close()
+
 # MILESTONE 4: WHAT-IF ANALYSIS
-# =========================================================
 
 @app.post("/projects/{pid}/what-if-analysis")
 def perform_what_if_analysis(
@@ -2732,7 +2894,7 @@ def perform_what_if_analysis(
             )
 
         # Convert only supplied fields into a dictionary.
-        changes = request.dict(exclude_none=True)
+        changes = request.model_dump(exclude_unset=True, exclude_none=True)
 
         result = run_what_if_analysis(
             original_inputs=original_inputs,
@@ -2765,3 +2927,59 @@ def perform_what_if_analysis(
     finally:
         if conn:
             conn.close()
+
+# =========================================================
+# COMPREHENSIVE ASSESSMENT REPORTS
+# =========================================================
+
+@app.post("/projects/{pid}/reports", status_code=201)
+def generate_assessment_report(pid: int):
+    project = fetch_project(pid)
+    conn = connect()
+    try:
+        result = create_report(conn, pid)
+        return result
+    except ValueError as exc:
+        conn.rollback()
+        raise HTTPException(status_code=404, detail=str(exc))
+    except Exception as exc:
+        conn.rollback()
+        raise HTTPException(status_code=500, detail=f"Report generation failed: {exc}")
+    finally:
+        conn.close()
+
+
+@app.get("/projects/{pid}/reports")
+def get_assessment_reports(pid: int):
+    fetch_project(pid)
+    conn = connect()
+    try:
+        return {"project_id": pid, "reports": list_reports(conn.cursor(), pid)}
+    finally:
+        conn.close()
+
+
+@app.get("/projects/{pid}/reports/{report_id}")
+def get_assessment_report(pid: int, report_id: int):
+    fetch_project(pid)
+    conn = connect()
+    try:
+        result = get_report(conn.cursor(), pid, report_id)
+        if result is None:
+            raise HTTPException(404, "Assessment report not found.")
+        return result
+    finally:
+        conn.close()
+
+
+@app.get("/projects/{pid}/reports/{report_id}/pdf")
+def download_assessment_report_pdf(pid: int, report_id: int):
+    fetch_project(pid)
+    conn = connect()
+    try:
+        pdf = get_report_pdf(conn.cursor(), pid, report_id)
+        if pdf is None:
+            raise HTTPException(404, "PDF report not found.")
+        return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="project-assessment-{pid}-{report_id}.pdf"'})
+    finally:
+        conn.close()
