@@ -1,6 +1,7 @@
 
 import os
 import json
+import time
 import requests
 
 from dotenv import load_dotenv
@@ -12,6 +13,13 @@ GEMINI_API_URL = (
     "https://generativelanguage.googleapis.com/v1beta/"
     "models/gemini-3.5-flash-lite:generateContent"
 )
+FALLBACK_MODELS = [
+    "gemini-3.5-flash-lite",
+    "gemini-2.5-flash",
+    "gemini-2.5-flash-lite",
+    "gemini-2.0-flash",
+]
+TRANSIENT_STATUSES = {429, 500, 502, 503, 504}
 
 PROMPT = """
 You are a market analyst. Estimate the market for this project.
@@ -91,27 +99,54 @@ def analyze(project):
     }
 
     try:
-        response = requests.post(
-            GEMINI_API_URL,
-            params={"key": api_key},
-            json=body,
-            timeout=60
-        )
+        response = None
+        last_error = None
+
+        urls = [GEMINI_API_URL] + [
+            f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent"
+            for m in FALLBACK_MODELS
+            if f"models/{m}:" not in GEMINI_API_URL
+        ]
+
+        for url in urls:
+            for attempt in range(2):
+                response = requests.post(
+                    url,
+                    params={"key": api_key},
+                    json=body,
+                    timeout=60
+                )
+
+                if response.ok:
+                    break
+
+                try:
+                    error_data = response.json()
+                    error_message = error_data.get(
+                        "error", {}
+                    ).get("message", response.text)
+                except ValueError:
+                    error_message = response.text
+
+                last_error = (
+                    f"Gemini API error ({response.status_code}): "
+                    f"{error_message}"
+                )
+
+                if response.status_code in TRANSIENT_STATUSES and attempt == 0:
+                    time.sleep(1.5)
+                    continue
+                break
+
+            if response is not None and response.ok:
+                break
+
+            if response is not None and response.status_code not in (*TRANSIENT_STATUSES, 404):
+                break
 
         # Check HTTP errors
-        if not response.ok:
-            try:
-                error_data = response.json()
-                error_message = error_data.get(
-                    "error", {}
-                ).get("message", response.text)
-            except ValueError:
-                error_message = response.text
-
-            raise RuntimeError(
-                f"Gemini API error ({response.status_code}): "
-                f"{error_message}"
-            )
+        if response is None or not response.ok:
+            raise RuntimeError(last_error or "Gemini API request failed.")
 
         # Parse response
         try:
