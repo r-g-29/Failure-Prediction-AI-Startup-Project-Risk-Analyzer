@@ -7,8 +7,12 @@ const empty = {
   target_market: "", budget: "", description: "",
 };
 
-export default function ProjectForm({ onSubmit, busy }) {
-  const [form, setForm] = useState(empty);
+export default function ProjectForm({ initial, onSubmit, onCancel, busy }) {
+  const [form, setForm] = useState(() =>
+    initial
+      ? { ...empty, ...Object.fromEntries(Object.keys(empty).map((k) => [k, initial[k] ?? empty[k]])) }
+      : empty
+  );
   const [formError, setFormError] = useState("");
 
   const set = (e) => setForm({ ...form, [e.target.name]: e.target.value });
@@ -39,48 +43,67 @@ export default function ProjectForm({ onSubmit, busy }) {
     });
   };
 
+  const isEdit = Boolean(initial);
+
   return (
     <form className="card form" onSubmit={handleSubmit}>
-      <h2>Project Submission</h2>
+      <h2>{isEdit ? "Edit project" : "Project submission"}</h2>
+      <p className="muted">Three short steps. Everything marked here is needed to run the analysis.</p>
 
-      <div className="row">
-        <label>Your Name
-          <input name="name" value={form.name} onChange={set} placeholder="e.g., Name" />
+      <section className="form-sec">
+        <div className="form-sec-head"><span className="form-sec-num">1</span><h3>Your details</h3></div>
+        <div className="row">
+          <label>Your name
+            <input name="name" value={form.name} onChange={set} placeholder="e.g., Priya Sharma" />
+          </label>
+          <label>Email
+            <input name="email" type="email" value={form.email} onChange={set} placeholder="you@example.com" />
+          </label>
+        </div>
+      </section>
+
+      <section className="form-sec">
+        <div className="form-sec-head"><span className="form-sec-num">2</span><h3>About the project</h3></div>
+        <label>Startup / project name
+          <input name="project_name" value={form.project_name} onChange={set} placeholder="e.g., TechVenture AI" />
         </label>
-        <label>Email
-          <input name="email" type="email" value={form.email} onChange={set} placeholder="you@example.com" />
+
+        <span className="field-label">Project type</span>
+        <div className="chips" role="radiogroup" aria-label="Project type">
+          {TYPES.map((t) => (
+            <label className="chip" key={t}>
+              <input type="radio" name="project_type" value={t} checked={form.project_type === t} onChange={set} />
+              <span>{t}</span>
+            </label>
+          ))}
+        </div>
+
+        <div className="row">
+          <label>Target market
+            <input name="target_market" value={form.target_market} onChange={set} placeholder="e.g., SMBs" />
+          </label>
+          <label>Budget (USD)
+            <input name="budget" type="number" min="1" value={form.budget} onChange={set} placeholder="e.g., 100000" />
+          </label>
+        </div>
+      </section>
+
+      <section className="form-sec">
+        <div className="form-sec-head"><span className="form-sec-num">3</span><h3>Describe your idea</h3></div>
+        <label>Project description
+          <textarea name="description" rows="5" value={form.description} onChange={set}
+                    placeholder="What problem does it solve, and for whom? (at least 10 characters)" />
         </label>
-      </div>
-
-      <label>Startup / Project Name
-        <input name="project_name" value={form.project_name} onChange={set} placeholder="e.g., TechVenture AI" />
-      </label>
-
-      <label>Project Type
-        <select name="project_type" value={form.project_type} onChange={set}>
-          {TYPES.map((t) => <option key={t}>{t}</option>)}
-        </select>
-      </label>
-
-      <div className="row">
-        <label>Target Market
-          <input name="target_market" value={form.target_market} onChange={set} placeholder="e.g., SMBs" />
-        </label>
-        <label>Budget (USD)
-          <input name="budget" type="number" min="1" value={form.budget} onChange={set} placeholder="e.g., 100000" />
-        </label>
-      </div>
-
-      <label>Project Description
-        <textarea name="description" rows="4" value={form.description} onChange={set}
-                  placeholder="At least 10 characters..." />
-      </label>
+      </section>
 
       {formError && <p className="error">{formError}</p>}
 
-      <button className="primary" type="submit" disabled={busy}>
-        {busy ? "Analyzing..." : "Submit & Analyze"}
-      </button>
+      <div className="form-actions">
+        <button className="primary" type="submit" disabled={busy}>
+          {busy ? "Analyzing..." : isEdit ? "Save changes & re-analyze" : "Submit & analyze"}
+        </button>
+        {isEdit && <button type="button" className="link-btn" onClick={onCancel}>Cancel editing</button>}
+      </div>
     </form>
   );
 }

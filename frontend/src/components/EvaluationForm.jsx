@@ -507,6 +507,14 @@ export default function EvaluationForm({ project, busy, onRun }) {
       if (!Array.isArray(value)) continue;
       out[key] = value.filter((item) => {
         if (!item || typeof item !== "object") return true;
+        // For IdentifiedRisk objects, skip untouched blank entries (category defaults to "Financial")
+        if ("title" in item && "description" in item && "mitigation" in item) {
+          return (
+            String(item.title || "").trim() !== "" ||
+            String(item.description || "").trim() !== "" ||
+            String(item.mitigation || "").trim() !== ""
+          );
+        }
         const texts = Object.values(item).filter((v) => typeof v === "string");
         return !(texts.length > 0 && texts.every((t) => t.trim() === ""));
       });

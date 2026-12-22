@@ -1,4 +1,3 @@
- 
 const riskTone = (s) => (s >= 65 ? "high" : s >= 35 ? "medium" : "low");
 const goodTone = (v) => (v >= 60 ? "low" : v >= 40 ? "medium" : "high"); // high value = good
 
@@ -21,7 +20,7 @@ function Bar({ value, tone }) {
     </div>
   );
 }
- 
+
 function asItems(value) {
   if (value == null) return [];
   const list = Array.isArray(value) ? value : [value];
@@ -36,7 +35,6 @@ function asItems(value) {
     .filter(Boolean);
 }
 
- 
 function collectRows(details) {
   const rows = [];
   const scoreOf = (o) => [o.score, o.weighted_score, o.overall_score, o.rating_score].map(num).find((v) => v !== null) ?? null;
@@ -86,7 +84,7 @@ export default function EvaluationResults({ project, results, loading }) {
       <div className="card">
         <h2>Evaluation Results</h2>
         <p className="muted">
-          <strong>{project.project_name}</strong> has not been evaluated yet. 
+          <strong>{project.project_name}</strong> has not been evaluated yet.
         </p>
       </div>
     );
@@ -108,57 +106,97 @@ export default function EvaluationResults({ project, results, loading }) {
   const rows = feas ? collectRows(feas.assessment_details) : [];
 
   return (
-    <div className="risk-layout">
-      {/* ---------- Risk score ---------- */}
+    <div className="stack">
+      {/* ---------- Row 1: Risk Score ---------- */}
       <div className="card">
-        <h2>Risk Score</h2>
-        {overall !== null ? (
-          <div className="score-box">
-            <span className="muted">Overall Risk Score</span>
-            <div className={`big-score ${tone}`}>{round(overall)}</div>
-            <b className={`level ${tone}`}>{tone.toUpperCase()} RISK</b>
+        <div className="between m3-head">
+          <h2>Risk Score</h2>
+          {overall !== null && (
+            <span className={`badge ${tone}`}>{tone.toUpperCase()} RISK · {round(overall)}</span>
+          )}
+        </div>
+
+        {(overall !== null || success !== null) && (
+          <div className="eval-top-grid">
+            {overall !== null ? (
+              <div className="score-box" style={{ marginBottom: 0 }}>
+                <span className="muted">Overall Risk Score</span>
+                <div className={`big-score ${tone}`}>{round(overall)}</div>
+                <b className={`level ${tone}`}>{tone.toUpperCase()} RISK</b>
+              </div>
+            ) : (
+              <div className="score-box" style={{ marginBottom: 0 }}>
+                <p className="muted">No overall score saved.</p>
+              </div>
+            )}
+
+            {success !== null && (
+              <div className="success-box" style={{ marginBottom: 0 }}>
+                <div className="between">
+                  <b>Success Potential</b>
+                  <b className={`level ${goodTone(success)}`} style={{ fontSize: 20 }}>
+                    {round(success)}%
+                  </b>
+                </div>
+                <Bar value={success} tone={goodTone(success)} />
+                <small className="muted">{prediction.note}</small>
+              </div>
+            )}
           </div>
-        ) : (
-          <p className="muted">No overall score saved.</p>
         )}
 
-        {success !== null && (
-          <div className="success-box">
-            <div className="between">
-              <span>Success Potential</span>
-              <b>{round(success)}%</b>
+        {categories.length > 0 && (
+          <>
+            <h3>Risk Categories</h3>
+            <div className="m3-table">
+              <div className="m3-row m3-row-head eval-cat-cols">
+                <span>Category</span>
+                <span>Risk Level Bar</span>
+                <span>Priority &amp; Score</span>
+              </div>
+              {categories.map((r, i) => (
+                <div className="m3-row eval-cat-cols" key={`c${i}`}>
+                  <b>{r.risk_category}</b>
+                  <div style={{ width: "100%" }}>
+                    <Bar value={r.risk_score} tone={riskTone(r.risk_score ?? 0)} />
+                  </div>
+                  <div>
+                    <span className={`badge ${prioClass(r.priority_level)}`}>
+                      {r.priority_level} · {round(r.risk_score)}
+                    </span>
+                  </div>
+                </div>
+              ))}
             </div>
-            <Bar value={success} tone={goodTone(success)} />
-            <small className="muted">{prediction.note}</small>
-          </div>
+          </>
         )}
 
-        {categories.length > 0 && <h3>Risk Categories</h3>}
-        {categories.map((r, i) => (
-          <div className="factor" key={`c${i}`}>
-            <div className="between">
-              <b>{r.risk_category}</b>
-              <span className={`badge ${prioClass(r.priority_level)}`}>{r.priority_level} · {round(r.risk_score)}</span>
+        {individual.length > 0 && (
+          <>
+            <h3>Identified Risks</h3>
+            <div className="m3-table">
+              <div className="m3-row m3-row-head eval-ind-cols">
+                <span>Category</span>
+                <span>Description</span>
+                <span>Priority &amp; Score</span>
+              </div>
+              {individual.map((r, i) => (
+                <div className="m3-row eval-ind-cols" key={`i${i}`}>
+                  <b>{r.risk_category}</b>
+                  <span className="muted">{r.risk_description}</span>
+                  <div>
+                    <span className={`badge ${prioClass(r.priority_level)}`}>
+                      {r.priority_level}{r.risk_score != null ? ` · ${round(r.risk_score)}` : ""}
+                    </span>
+                  </div>
+                </div>
+              ))}
             </div>
-            <Bar value={r.risk_score} tone={riskTone(r.risk_score ?? 0)} />
-          </div>
-        ))}
-
-        {individual.length > 0 && <h3>Identified Risks</h3>}
-        {individual.map((r, i) => (
-          <div className="factor" key={`i${i}`}>
-            <div className="between">
-              <b>{r.risk_category}</b>
-              <span className={`badge ${prioClass(r.priority_level)}`}>
-                {r.priority_level}{r.risk_score != null ? ` · ${round(r.risk_score)}` : ""}
-              </span>
-            </div>
-            <small className="muted">{r.risk_description}</small>
-          </div>
-        ))}
+          </>
+        )}
       </div>
 
-      {/* ---------- SWOT ---------- */}
+      {/* ---------- Row 2: SWOT Analysis ---------- */}
       <div className="card">
         <h2>SWOT Analysis</h2>
         {swot ? (
@@ -177,35 +215,63 @@ export default function EvaluationResults({ project, results, loading }) {
         )}
       </div>
 
-      {/* ---------- Feasibility ---------- */}
+      {/* ---------- Row 3: Project Feasibility ---------- */}
       <div className="card">
-        <h2>Project Feasibility</h2>
+        <div className="between m3-head">
+          <h2>Project Feasibility</h2>
+          {feas?.feasibility_level && (
+            <span className={`badge ${feasScore !== null ? goodTone(feasScore) : ""}`}>
+              {feas.feasibility_level}
+            </span>
+          )}
+        </div>
+
         {feas ? (
           <>
-            <div className="score-box">
-              <span className="muted">Feasibility Score</span>
-              <div className={`big-score ${feasScore !== null ? goodTone(feasScore) : ""}`}>
-                {feasScore !== null ? `${round(feasScore)}%` : "-"}
+            <div className="metrics">
+              <div className="metric">
+                <span>Feasibility Score</span>
+                <b className={feasScore !== null ? `level ${goodTone(feasScore)} m3-num` : ""}>
+                  {feasScore !== null ? `${round(feasScore)}%` : "-"}
+                </b>
+                <Bar value={feasScore ?? 0} tone={feasScore !== null ? goodTone(feasScore) : ""} />
               </div>
-              {feas.feasibility_level && <b>{feas.feasibility_level}</b>}
-              {num(feas.completeness) !== null && (
-                <small className="muted">Assessment completeness: {round(num(feas.completeness))}%</small>
-              )}
+              <div className="metric">
+                <span>Feasibility Level</span>
+                <b style={{ fontSize: 20 }}>{feas.feasibility_level || "-"}</b>
+                <small className="muted">TELOS evaluation</small>
+              </div>
+              <div className="metric">
+                <span>Completeness</span>
+                <b>{num(feas.completeness) !== null ? `${round(num(feas.completeness))}%` : "-"}</b>
+                <small className="muted">Dimensions assessed</small>
+              </div>
             </div>
 
-            {rows.length > 0 && <h3>Assessment Details</h3>}
-            {rows.map((r, i) => (
-              <div className="factor" key={i}>
-                <div className="between">
-                  <b>{r.name}</b>
-                  <span>
-                    {r.score !== null ? round(r.score) : ""}
-                    {r.rating ? <span className={`badge ${prioClass(r.rating)}`}> {r.rating}</span> : null}
-                  </span>
+            {rows.length > 0 && (
+              <>
+                <h3>Assessment Details</h3>
+                <div className="m3-table">
+                  <div className="m3-row m3-row-head eval-feas-cols">
+                    <span>Dimension</span>
+                    <span>Description</span>
+                    <span>Score &amp; Rating</span>
+                  </div>
+                  {rows.map((r, i) => (
+                    <div className="m3-row eval-feas-cols" key={i}>
+                      <b>{r.name}</b>
+                      <span className="muted">{r.description || "—"}</span>
+                      <div className="m3-badges">
+                        {r.score !== null && <b>{round(r.score)}</b>}
+                        {r.rating && (
+                          <span className={`badge ${prioClass(r.rating)}`}>{r.rating}</span>
+                        )}
+                      </div>
+                    </div>
+                  ))}
                 </div>
-                {r.description && <small className="muted">{r.description}</small>}
-              </div>
-            ))}
+              </>
+            )}
 
             <details className="raw">
               <summary>View raw assessment data</summary>

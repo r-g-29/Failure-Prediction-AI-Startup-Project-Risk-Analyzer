@@ -26,6 +26,8 @@ function formatTime(value) {
 export default function ExecutionRoadmap({
   project,
   roadmap,
+  recCount = 0,
+  mitCount = 0,
   loading,
   busy,
   onGenerate,
@@ -45,6 +47,7 @@ export default function ExecutionRoadmap({
 
   const phases = roadmap?.phases || [];
   const hasRoadmap = roadmap && phases.length > 0;
+  const hasPrerequisites = recCount > 0 || mitCount > 0;
   const summary = roadmap?.priority_summary || {};
 
   const chartData = phases.map((ph) => ({
@@ -70,19 +73,24 @@ export default function ExecutionRoadmap({
         </div>
 
         <div className="m3-toolbar">
-          {roadmap?.generated_at ? (
-            <small className="muted">
-              Generated: {formatTime(roadmap.generated_at)}
-            </small>
-          ) : (
-            <span />
-          )}
+          <div>
+            {roadmap?.generated_at ? (
+              <small className="muted">
+                Generated: {formatTime(roadmap.generated_at)}
+              </small>
+            ) : (
+              <small className="muted">
+                Sources ready: <b>{recCount}</b> recommendations · <b>{mitCount}</b> mitigation plans
+              </small>
+            )}
+          </div>
           <div className="btn-row m3-actions">
             <button
               className="primary"
               type="button"
               onClick={onGenerate}
-              disabled={busy}
+              disabled={busy || !hasPrerequisites}
+              title={!hasPrerequisites ? "Generate recommendations or mitigation plans first" : ""}
             >
               {busy
                 ? "Building Roadmap..."
@@ -96,9 +104,9 @@ export default function ExecutionRoadmap({
         {!hasRoadmap ? (
           <div className="m3-empty">
             <p className="muted">
-              No execution roadmap saved yet for{" "}
-              <strong>{project.project_name}</strong>. Generate project
-              recommendations or risk mitigation plans first, then build the roadmap.
+              {hasPrerequisites
+                ? `Ready to build a phased roadmap for ${project.project_name} from ${recCount} recommendation(s) and ${mitCount} mitigation plan(s).`
+                : `No saved recommendations or mitigation plans found for ${project.project_name}. Generate recommendations or mitigation plans first (or run the AI Agent) before building the roadmap.`}
             </p>
             {onGoToStrategy && (
               <button type="button" className="rerun" onClick={onGoToStrategy}>
@@ -132,23 +140,65 @@ export default function ExecutionRoadmap({
             </div>
 
             {chartData.length > 0 && (
-              <div className="m3-chart-wrap">
-                <ResponsiveContainer width="100%" height={190}>
-                  <BarChart data={chartData}>
-                    <CartesianGrid strokeDasharray="3 3" />
-                    <XAxis dataKey="name" />
-                    <YAxis allowDecimals={false} />
-                    <Tooltip
-                      formatter={(value) => [`${value} tasks`, "Tasks"]}
-                      labelFormatter={(label, payload) =>
-                        payload?.[0]?.payload?.phase
-                          ? `${label}: ${payload[0].payload.phase}`
-                          : label
-                      }
-                    />
-                    <Bar dataKey="tasks" fill="#dc2626" radius={[6, 6, 0, 0]} />
-                  </BarChart>
-                </ResponsiveContainer>
+              <div className="m3-roadmap-overview">
+                <div className="m4-chart-card">
+                  <div className="between" style={{ marginBottom: 10 }}>
+                    <b>Tasks per Phase</b>
+                    <span className="badge">{roadmap.total_tasks ?? 0} total</span>
+                  </div>
+                  <div className="m3-chart-wrap" style={{ margin: 0 }}>
+                    <ResponsiveContainer width="100%" height={200}>
+                      <BarChart
+                        data={chartData}
+                        margin={{ top: 8, right: 12, left: -12, bottom: 0 }}
+                        barCategoryGap="28%"
+                      >
+                        <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                        <XAxis dataKey="name" axisLine={false} tickLine={false} />
+                        <YAxis allowDecimals={false} axisLine={false} tickLine={false} />
+                        <Tooltip
+                          cursor={{ fill: "rgba(67, 56, 202, 0.06)" }}
+                          formatter={(value) => [`${value} tasks`, "Tasks"]}
+                          labelFormatter={(label, payload) =>
+                            payload?.[0]?.payload?.phase
+                              ? `${label}: ${payload[0].payload.phase}`
+                              : label
+                          }
+                        />
+                        <Bar
+                          dataKey="tasks"
+                          fill="#4338ca"
+                          barSize={40}
+                          radius={[6, 6, 0, 0]}
+                        />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                </div>
+
+                <div className="m4-chart-card">
+                  <b style={{ marginBottom: 10 }}>Phase Breakdown</b>
+                  <div className="m3-phase-mini-list">
+                    {phases.map((ph) => (
+                      <div className="m3-phase-mini-row" key={ph.phase_number}>
+                        <div style={{ minWidth: 0 }}>
+                          <b>
+                            Phase {ph.phase_number}: {ph.phase_name}
+                          </b>
+                          {ph.timeframe && (
+                            <div className="muted small" style={{ margin: 0 }}>
+                              {ph.timeframe}
+                            </div>
+                          )}
+                        </div>
+                        <span className="badge">
+                          {(ph.tasks || []).length}{" "}
+                          {(ph.tasks || []).length === 1 ? "task" : "tasks"}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
               </div>
             )}
 

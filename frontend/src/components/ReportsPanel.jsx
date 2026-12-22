@@ -24,6 +24,7 @@ export default function ReportsPanel({
   reports,
   activeReport,
   loading,
+  viewLoading = false,
   busy,
   pdfBusyId,
   onGenerate,
@@ -138,7 +139,11 @@ export default function ReportsPanel({
         )}
       </div>
 
-      {doc && (
+      {viewLoading ? (
+        <div className="card">
+          <p className="muted" style={{ margin: 0 }}>Loading report details...</p>
+        </div>
+      ) : doc && (
         <div className="card">
           <div className="between m3-head">
             <div>

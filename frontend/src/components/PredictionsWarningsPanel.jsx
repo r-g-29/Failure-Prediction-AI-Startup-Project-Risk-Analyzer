@@ -185,15 +185,15 @@ export default function PredictionsWarningsPanel({
                 {probData.length > 0 && (
                   <ResponsiveContainer width="100%" height={150}>
                     <BarChart data={probData} layout="vertical" margin={{ left: 10, right: 20 }}>
-                      <CartesianGrid strokeDasharray="3 3" />
-                      <XAxis type="number" domain={[0, 100]} unit="%" />
-                      <YAxis type="category" dataKey="level" width={64} />
-                      <Tooltip formatter={(v) => [`${v}%`, "Probability"]} />
-                      <Bar dataKey="probability" radius={[0, 6, 6, 0]}>
+                      <CartesianGrid strokeDasharray="3 3" horizontal={false} />
+                      <XAxis type="number" domain={[0, 100]} unit="%" axisLine={false} tickLine={false} />
+                      <YAxis type="category" dataKey="level" width={64} axisLine={false} tickLine={false} />
+                      <Tooltip cursor={{ fill: "rgba(67, 56, 202, 0.06)" }} formatter={(v) => [`${v}%`, "Probability"]} />
+                      <Bar dataKey="probability" barSize={22} radius={[0, 6, 6, 0]}>
                         {probData.map((entry) => (
                           <Cell
                             key={entry.level}
-                            fill={PROB_COLORS[entry.level] || "#dc2626"}
+                            fill={PROB_COLORS[entry.level] || "#4338ca"}
                           />
                         ))}
                       </Bar>

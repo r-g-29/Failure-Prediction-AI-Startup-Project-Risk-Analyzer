@@ -89,10 +89,10 @@ export default function WhatIfSimulator({
       next[key] = inverse ? 1 : 5;
     }
     setDraft(next);
+    onSimulate(next);
   };
 
   const handleSimulate = () => {
-    // Backend requires at least one field; send changed fields (or all fields if user clicks preset)
     const payload = hasChanges ? changedPayload : simulatedValues;
     onSimulate(payload);
   };
@@ -150,8 +150,7 @@ export default function WhatIfSimulator({
               className="primary m3-gen-btn"
               type="button"
               onClick={handleSimulate}
-              disabled={busy || !hasChanges}
-              title={!hasChanges ? "Change at least one rating below to simulate" : ""}
+              disabled={busy}
             >
               {busy ? "Simulating..." : "Run What-If Simulation"}
             </button>
@@ -259,18 +258,24 @@ export default function WhatIfSimulator({
             </div>
 
             {chartData.length > 0 && (
-              <div className="m3-chart-wrap" style={{ marginTop: 16 }}>
-                <ResponsiveContainer width="100%" height={230}>
-                  <BarChart data={chartData}>
-                    <CartesianGrid strokeDasharray="3 3" />
-                    <XAxis dataKey="category" />
-                    <YAxis domain={[0, 100]} />
-                    <Tooltip />
-                    <Legend />
-                    <Bar dataKey="Original" fill="#9ca3af" radius={[4, 4, 0, 0]} />
-                    <Bar dataKey="Simulated" fill="#dc2626" radius={[4, 4, 0, 0]} />
-                  </BarChart>
-                </ResponsiveContainer>
+              <div className="m4-chart-card" style={{ marginTop: 16 }}>
+                <b style={{ marginBottom: 8 }}>Category Risk Comparison</b>
+                <div className="m3-chart-wrap" style={{ margin: 0 }}>
+                  <ResponsiveContainer width="100%" height={220}>
+                    <BarChart
+                      data={chartData}
+                      margin={{ top: 8, right: 12, left: -12, bottom: 0 }}
+                    >
+                      <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                      <XAxis dataKey="category" axisLine={false} tickLine={false} />
+                      <YAxis domain={[0, 100]} axisLine={false} tickLine={false} />
+                      <Tooltip cursor={{ fill: "rgba(67, 56, 202, 0.06)" }} />
+                      <Legend />
+                      <Bar dataKey="Original" fill="#cbd5e1" maxBarSize={32} radius={[4, 4, 0, 0]} />
+                      <Bar dataKey="Simulated" fill="#4338ca" maxBarSize={32} radius={[4, 4, 0, 0]} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
               </div>
             )}
 

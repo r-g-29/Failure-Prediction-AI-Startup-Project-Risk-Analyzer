@@ -40,7 +40,7 @@ export default function MarketAnalysis({ project, onReanalyze, busy }) {
       <p>{project.description}</p>
 
       {!a ? (
-        <button className="primary" onClick={onReanalyze} disabled={busy}>
+        <button type="button" className="primary" onClick={onReanalyze} disabled={busy}>
           {busy ? "Analyzing..." : "Generate analysis"}
         </button>
       ) : (
@@ -62,7 +62,7 @@ export default function MarketAnalysis({ project, onReanalyze, busy }) {
                   <XAxis dataKey={xKey} />
                   <YAxis />
                   <Tooltip />
-                  <Line type="monotone" dataKey={yKey} stroke="#dc2626" strokeWidth={2} dot={{ r: 3 }} />
+                  <Line type="monotone" dataKey={yKey} stroke="#4338ca" strokeWidth={2} dot={{ r: 3 }} />
                 </LineChart>
               </ResponsiveContainer>
             </div>
@@ -102,7 +102,7 @@ export default function MarketAnalysis({ project, onReanalyze, busy }) {
             </p>
           )}
 
-          <button onClick={onReanalyze} disabled={busy}>
+          <button type="button" onClick={onReanalyze} disabled={busy}>
             {busy ? "Analyzing..." : "Re-run analysis"}
           </button>
         </>
